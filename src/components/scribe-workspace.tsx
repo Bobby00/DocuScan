@@ -1,0 +1,1346 @@
+"use client";
+
+import React, { useCallback, useRef, useState } from "react";
+
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Cloud,
+  Copy,
+  Download,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  FolderHeart,
+  Image as ImageIcon,
+  Inbox,
+  Languages,
+  ListChecks,
+  LockKeyhole,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  Share2,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  Tag,
+  Upload,
+  WandSparkles,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { useOcr } from "@/hooks/use-ocr";
+import { PRODUCT_NAME } from "@/lib/product";
+import {
+  getCounterAmberAt,
+  getCounterRedAt,
+  getGuestScanLimit,
+  getGuestMaxDocPages,
+  getGuestHoldDays,
+} from "@/lib/config";
+
+type WorkspaceView =
+  | "scan"
+  | "library"
+  | "inbox"
+  | "search"
+  | "favorites"
+  | "collections"
+  | "settings"
+  | "review";
+
+type ContentType = "receipt" | "notes" | "document" | "form";
+
+interface Document {
+  id: string;
+  title: string;
+  detail: string;
+  snippet: string;
+  kind: ContentType;
+  tag: string;
+  imageUrl?: string; // object URL for a real scan
+  isSample?: boolean;
+  pages: number;
+  recognizedText?: string;
+  confidence?: number;
+  createdAt: string;
+}
+
+const navigation: { id: WorkspaceView; label: string; icon: React.ElementType }[] = [
+  { id: "library", label: "Library", icon: FileText },
+  { id: "inbox", label: "Inbox", icon: Inbox },
+  { id: "search", label: "Search", icon: Search },
+  { id: "favorites", label: "Favorites", icon: Star },
+  { id: "collections", label: "Collections", icon: FolderHeart },
+];
+
+const LIMIT = getGuestScanLimit();
+const MAX_DOC_PAGES = getGuestMaxDocPages();
+const HOLD_DAYS = getGuestHoldDays();
+
+const AMBER_AT = getCounterAmberAt();
+const RED_AT = getCounterRedAt();
+
+function counterState(left: number) {
+  if (left <= RED_AT) return "red";
+  if (left <= AMBER_AT) return "amber";
+  return "ok";
+}
+
+const initialDocuments: Document[] = [
+  {
+    id: "1",
+    title: "Westside Market · Receipt",
+    detail: "Receipt · 1 page · Aug 22",
+    snippet: "Whole milk, sourdough, seasonal greens…",
+    kind: "receipt",
+    tag: "Receipt",
+    pages: 1,
+    createdAt: "Aug 22",
+  },
+  {
+    id: "2",
+    title: "Design review notes",
+    detail: "Handwriting · 3 pages · Aug 21",
+    snippet: "The new onboarding should feel calm and…",
+    kind: "notes",
+    tag: "Notes",
+    pages: 3,
+    createdAt: "Aug 21",
+  },
+  {
+    id: "3",
+    title: "Rental agreement",
+    detail: "Document · 8 pages · Aug 19",
+    snippet: "Lease term begins on the first day of…",
+    kind: "document",
+    tag: "Personal",
+    pages: 8,
+    createdAt: "Aug 19",
+  },
+  {
+    id: "4",
+    title: "Warranty registration",
+    detail: "Form · 2 pages · Aug 17",
+    snippet: "Model number: A-2048 · purchased…",
+    kind: "form",
+    tag: "Forms",
+    pages: 2,
+    createdAt: "Aug 17",
+  },
+];
+
+function BrandMark() {
+  return (
+    <span className="brand-mark" aria-hidden="true">
+      <FileText />
+    </span>
+  );
+}
+
+function DocumentGlyph({ kind }: { kind: ContentType }) {
+  if (kind === "receipt") return <FileSpreadsheet aria-hidden="true" />;
+  if (kind === "notes") return <BookOpen aria-hidden="true" />;
+  if (kind === "form") return <ListChecks aria-hidden="true" />;
+  return <FileText aria-hidden="true" />;
+}
+
+function PageTitle({
+  eyebrow,
+  title,
+  detail,
+  action,
+}: {
+  eyebrow: string;
+  title: string;
+  detail?: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="page-title-row">
+      <div>
+        <span className="eyebrow">{eyebrow}</span>
+        <h1>{title}</h1>
+        {detail && <p>{detail}</p>}
+      </div>
+      {action && <div className="page-title-action">{action}</div>}
+    </div>
+  );
+}
+
+function SampleReceipt() {
+  return (
+    <div className="receipt-paper" aria-label="Sample receipt preview">
+      <div className="receipt-header">
+        <span className="receipt-logo">W</span>
+        <span>
+          <strong>WESTSIDE</strong>
+          <small>MARKET &amp; GOODS</small>
+        </span>
+      </div>
+      <span className="receipt-location">1428 JUNIPER AVE · OAKLAND, CA</span>
+      <div className="receipt-rule" />
+      <div className="receipt-meta">
+        <span>08/22/26  10:42 AM</span>
+        <span>SALE 0448</span>
+      </div>
+      <div className="receipt-items">
+        <span>Organic sourdough</span>
+        <span>8.50</span>
+        <span>Seasonal greens</span>
+        <span>6.00</span>
+        <span>Whole milk · 1 gal</span>
+        <span>5.25</span>
+        <span>Stone fruit, loose</span>
+        <span>4.80</span>
+      </div>
+      <div className="receipt-rule" />
+      <div className="receipt-total">
+        <span>TOTAL</span>
+        <strong>$24.55</strong>
+      </div>
+      <span className="receipt-thanks">THANK YOU FOR SHOPPING LOCAL</span>
+      <span className="receipt-barcode" aria-hidden="true">
+        <i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i />
+      </span>
+    </div>
+  );
+}
+
+const SAMPLE_TEXT = `WESTSIDE MARKET & GOODS
+
+1428 Juniper Ave · Oakland, CA
+
+08/22/26  10:42 AM   SALE 0448
+
+Organic sourdough        8.50
+Seasonal greens          6.00
+Whole milk · 1 gal       5.25
+Stone fruit, loose       4.80
+
+TOTAL        $24.55
+
+THANK YOU FOR SHOPPING LOCAL`;
+
+export function ScribeWorkspace() {
+  const [view, setView] = useState<WorkspaceView>("scan");
+  const [sampleUsed, setSampleUsed] = useState(false);
+  const [keepOnDevice, setKeepOnDevice] = useState(false);
+  const [autoClean, setAutoClean] = useState(true);
+  const [textVersion, setTextVersion] = useState<"Cleaned" | "Original">("Cleaned");
+  const [guestScansUsed, setGuestScansUsed] = useState(sampleUsed ? 1 : 0);
+  const [documents, setDocuments] = useState<Document[]>(initialDocuments);
+  const [reviewDoc, setReviewDoc] = useState<Document | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+
+  const { recognize, isLoading: ocrLoading, error: ocrWorkerError } = useOcr();
+
+  const scansLeft = LIMIT - guestScansUsed;
+  const counter = counterState(scansLeft);
+  const atLimit = scansLeft <= 0;
+
+  const openSample = () => {
+    setSampleUsed(true);
+    setGuestScansUsed((prev) => Math.min(prev + 1, LIMIT));
+    const sample: Document = {
+      ...initialDocuments[0],
+      id: "sample",
+      isSample: true,
+      recognizedText: SAMPLE_TEXT,
+      confidence: 96,
+    };
+    setReviewDoc(sample);
+    setView("review");
+  };
+
+  const handleFileScan = async (file: File) => {
+    if (atLimit) {
+      setOcrError(
+        `You've used all ${LIMIT} free scans. Sign up for more.`
+      );
+      return;
+    }
+    setScanning(true);
+    setOcrError(null);
+    try {
+      const result = await recognize(file, "eng");
+      const imageUrl = URL.createObjectURL(file);
+      const title =
+        file.name.replace(/\.[^/.]+$/, "") || "Untitled scan";
+      const doc: Document = {
+        id: `scan-${Date.now()}`,
+        title,
+        detail: `${result.confidence.toFixed(0)}% confidence · 1 page`,
+        snippet: result.text.slice(0, 120).replace(/\n+/g, " ") + (result.text.length > 120 ? "…" : ""),
+        kind: "document",
+        tag: "Scan",
+        imageUrl,
+        pages: 1,
+        recognizedText: result.text,
+        confidence: result.confidence,
+        createdAt: new Date().toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+        }),
+      };
+      setGuestScansUsed((prev) => prev + 1);
+      setDocuments((prev) => [doc, ...prev]);
+      setReviewDoc(doc);
+      setView("review");
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : "Scan failed");
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    if (file && file.type.startsWith("image/")) {
+      handleFileScan(file);
+    } else {
+      setOcrError("Please drop an image file (JPG, PNG).");
+    }
+  };
+
+  const handleChoose = (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setOcrError("Please choose an image file (JPG, PNG).");
+      return;
+    }
+    handleFileScan(file);
+  };
+
+  const viewLabel = (v: WorkspaceView) => {
+    const labels: Record<WorkspaceView, string> = {
+      scan: "New scan",
+      library: "Library",
+      inbox: "Inbox",
+      search: "Search",
+      favorites: "Favorites",
+      collections: "Collections",
+      settings: "Settings",
+      review: "Review document",
+    };
+    return labels[v];
+  };
+
+  return (
+    <div className="workspace-frame">
+      {/* Sidebar */}
+      <aside className="workspace-sidebar">
+        <div className="brand-lockup">
+          <BrandMark />
+          <span className="brand-name">{PRODUCT_NAME}</span>
+          <span className="brand-edition">WEB</span>
+        </div>
+
+        <div className="space-switcher">
+          <span className="space-avatar">G</span>
+          <span className="space-copy">
+            <strong>Guest space</strong>
+            <small>Personal library</small>
+          </span>
+          <ChevronDown className="space-chevron" aria-hidden="true" />
+        </div>
+
+        <Button
+          className="new-scan-button"
+          onClick={() => setView("scan")}
+          disabled={atLimit}
+        >
+          <Plus aria-hidden="true" />
+          New scan
+          <span className="scan-shortcut">⌘ J</span>
+        </Button>
+
+        <nav className="sidebar-navigation" aria-label="Main navigation">
+          <span className="nav-caption">WORKSPACE</span>
+          {navigation.map(({ id, label, icon: Icon }) => (
+            <Button
+              key={id}
+              variant="ghost"
+              className={`sidebar-link${view === id ? " is-active" : ""}`}
+              aria-current={view === id ? "page" : undefined}
+              onClick={() => setView(id)}
+            >
+              <Icon aria-hidden="true" />
+              <span>{label}</span>
+              {id === "inbox" && <span className="nav-count">3</span>}
+            </Button>
+          ))}
+        </nav>
+
+        <div className="sidebar-bottom">
+          <div className="privacy-note">
+            <ShieldCheck aria-hidden="true" />
+            <span>Private by default</span>
+          </div>
+          <Button
+            variant="ghost"
+            className={`sidebar-link${view === "settings" ? " is-active" : ""}`}
+            onClick={() => setView("settings")}
+            aria-current={view === "settings" ? "page" : undefined}
+          >
+            <Settings aria-hidden="true" />
+            <span>Settings</span>
+          </Button>
+          <Button variant="ghost" className="sidebar-link" title="Help and support">
+            <CircleHelp aria-hidden="true" />
+            <span>Help & support</span>
+          </Button>
+          <div className="guest-card">
+            <div className="guest-card-top">
+              <span>GUEST SCANS</span>
+              <strong>{scansLeft}<small> / {LIMIT} left</small></strong>
+            </div>
+            <div className="quota-track">
+              <span className={guestScansUsed > 0 ? "quota-used-one" : ""} />
+            </div>
+            <span className="guest-card-foot">
+              {atLimit ? "Limit reached — sign up for more" : "Sign up for more scans"}
+            </span>
+          </div>
+          <div className="profile-row">
+            <span className="profile-avatar">G</span>
+            <span className="profile-copy">
+              <strong>Guest</strong>
+              <small>Free plan</small>
+            </span>
+            <MoreHorizontal aria-hidden="true" />
+          </div>
+        </div>
+      </aside>
+
+      {/* Main */}
+      <div className="workspace-main">
+        <header className="workspace-topbar">
+          <div className="mobile-brand-lockup">
+            <BrandMark />
+            <span>{PRODUCT_NAME}</span>
+          </div>
+          <div className="topbar-breadcrumb">
+            <span>
+              view === "scan"
+                ? "Get started"
+                : view === "review"
+                  ? "All scans"
+                  : "Workspace"
+            </span>
+            <ChevronRight aria-hidden="true" />
+            <strong>{viewLabel(view)}</strong>
+          </div>
+          <div className="topbar-actions">
+            <span className="quota-chip">
+              <span className="quota-dot" />
+              {scansLeft} scans left
+              <span className="quota-chip-prompt">· Sign up for more</span>
+            </span>
+            <Button variant="outline" className="sign-in-button">
+              Sign in
+            </Button>
+          </div>
+        </header>
+
+        <main className="workspace-content">
+          {ocrWorkerError && (
+            <div className="mb-4 p-3 rounded-md border border-destructive/30 bg-destructive/5 text-destructive text-sm">
+              OCR engine: {ocrWorkerError}
+            </div>
+          )}
+          {view === "scan" && (
+            <ScanScreen
+              documents={documents}
+              onDrop={handleDrop}
+              onChoose={handleChoose}
+              onTrySample={openSample}
+              onOpenLibrary={() => setView("library")}
+              onOpenDocument={(doc) => {
+                setReviewDoc(doc);
+                setView("review");
+              }}
+              scanning={scanning}
+              ocrError={ocrError}
+              scansLeft={scansLeft}
+              limit={LIMIT}
+              onDismissOcr={() => setOcrError(null)}
+            />
+          )}
+          {view === "library" && (
+            <LibraryScreen
+              documents={documents}
+              onOpenDocument={(doc) => {
+                setReviewDoc(doc);
+                setView("review");
+              }}
+              onNewScan={() => setView("scan")}
+            />
+          )}
+          {view === "inbox" && <InboxScreen onOpenDocument={() => setView("review")} />}
+          {view === "search" && <SearchScreen onOpenDocument={() => setView("review")} documents={documents} />}
+          {view === "favorites" && (
+            <LibraryScreen
+              documents={documents.filter((d) => d.tag === "Personal")}
+              onOpenDocument={(doc) => {
+                setReviewDoc(doc);
+                setView("review");
+              }}
+              onNewScan={() => setView("scan")}
+              favoritesOnly
+            />
+          )}
+          {view === "collections" && (
+            <CollectionsScreen onOpenCollection={() => setView("library")} />
+          )}
+          {view === "settings" && (
+            <SettingsScreen
+              keepOnDevice={keepOnDevice}
+              setKeepOnDevice={setKeepOnDevice}
+              autoClean={autoClean}
+              setAutoClean={setAutoClean}
+            />
+          )}
+          {view === "review" && reviewDoc && (
+            <ReviewScreen
+              doc={reviewDoc}
+              textVersion={textVersion}
+              setTextVersion={setTextVersion}
+              onBack={() => {
+                setView("library");
+                setReviewDoc(null);
+              }}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile navigation */}
+      <nav className="mobile-navigation" aria-label="Mobile navigation">
+        <Button
+          variant="ghost"
+          className={view === "scan" ? "mobile-nav-link is-active" : "mobile-nav-link"}
+          onClick={() => setView("scan")}
+          aria-label="New scan"
+          aria-current={view === "scan" ? "page" : undefined}
+          disabled={atLimit}
+        >
+          <Plus /><span>Scan</span>
+        </Button>
+        <Button
+          variant="ghost"
+          className={
+            view === "library" || view === "review" ? "mobile-nav-link is-active" : "mobile-nav-link"
+          }
+          onClick={() => setView("library")}
+          aria-label="Library"
+          aria-current={view === "library" ? "page" : undefined}
+        >
+          <FileText /><span>Library</span>
+        </Button>
+        <Button
+          variant="ghost"
+          className={view === "search" ? "mobile-nav-link is-active" : "mobile-nav-link"}
+          onClick={() => setView("search")}
+          aria-label="Search"
+          aria-current={view === "search" ? "page" : undefined}
+        >
+          <Search /><span>Search</span>
+        </Button>
+        <Button
+          variant="ghost"
+          className={view === "settings" ? "mobile-nav-link is-active" : "mobile-nav-link"}
+          onClick={() => setView("settings")}
+          aria-label="Settings"
+          aria-current={view === "settings" ? "page" : undefined}
+        >
+          <Settings /><span>Settings</span>
+        </Button>
+      </nav>
+    </div>
+  );
+}
+
+/* ---------- Scan screen ---------- */
+function ScanScreen({
+  documents,
+  onDrop,
+  onChoose,
+  onTrySample,
+  onOpenLibrary,
+  onOpenDocument,
+  scanning,
+  ocrError,
+  scansLeft,
+  limit,
+  onDismissOcr,
+}: {
+  documents: Document[];
+  onDrop: (e: React.DragEvent<HTMLDivElement>) => void;
+  onChoose: (file: File | null) => void;
+  onTrySample: () => void;
+  onOpenLibrary: () => void;
+  onOpenDocument: (doc: Document) => void;
+  scanning: boolean;
+  ocrError: string | null;
+  scansLeft: number;
+  limit: number;
+  onDismissOcr: () => void;
+}) {
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  const triggerFile = () => fileInputRef.current?.click();
+
+  return (
+    <div className="scan-screen screen-enter">
+      <section className="scan-welcome">
+        <div className="scan-welcome-copy">
+          <span className="eyebrow">
+            <span className="eyebrow-rule" />
+            A CLEARER WAY TO KEEP PAPER
+          </span>
+          <h1>
+            Make any page<br />
+            <em>easy to find.</em>
+          </h1>
+          <p>
+            Drop in a scan. Get text you can read, search, and use again.
+          </p>
+        </div>
+        <div className="scan-welcome-note">
+          <span className="note-number">01</span>
+          <span>
+            Private by default.<br />
+            Your pages stay yours.
+          </span>
+        </div>
+      </section>
+
+      <section className="scan-workbench" aria-label="Try a document scan">
+        <div className="upload-panel">
+          <div className="upload-topline">
+            <span className="upload-icon">
+              <Upload aria-hidden="true" />
+            </span>
+            <span className="upload-limit">JPG · PNG · 1 page</span>
+          </div>
+          <h2>Bring a page in.</h2>
+          <p>
+            Drop an image here, or choose one from your device. Runs on-device —
+            nothing leaves your browser.
+          </p>
+          <div
+            className="upload-dropzone"
+            onDragOver={(e) => e.preventDefault()}
+            onDragLeave={(e) => e.preventDefault()}
+            onDrop={onDrop}
+          >
+            <div className="dropzone-mark">
+              <FileImage aria-hidden="true" />
+            </div>
+            <strong>Drop a file to scan</strong>
+            <span>One page at a time</span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => onChoose(e.target.files?.[0] ?? null)}
+            />
+            <Button
+              variant="outline"
+              className="choose-file-button"
+              onClick={triggerFile}
+              disabled={scanning}
+            >
+              Choose a file
+            </Button>
+          </div>
+          <div className="upload-divider"><span>or</span></div>
+          <Button className="sample-button" onClick={onTrySample} disabled={scanning}>
+            <Sparkles aria-hidden="true" />
+            Try a sample scan
+            <ArrowRight aria-hidden="true" />
+          </Button>
+          <div className="upload-footnote">
+            <ShieldCheck aria-hidden="true" />
+            <span>{scansLeft} free scans · No account needed</span>
+          </div>
+        </div>
+
+        <div className="scan-sample-stage">
+          <div className="sample-stage-header">
+            <span>THE RESULT</span>
+            <span className="live-dot" />
+            <span>READY TO READ</span>
+          </div>
+          <div className="sample-sheet-wrap">
+            <SampleReceipt />
+            <div className="sample-result-callout">
+              <span className="result-check"><Check aria-hidden="true" /></span>
+              <span>
+                <strong>Clean text, ready to search.</strong>
+                <small>Original image is never saved on Free.</small>
+              </span>
+            </div>
+          </div>
+          <div className="sample-stage-footer">
+            <span>WESTSIDE MARKET · 1 PAGE</span>
+            <span>ON-DEVICE OCR</span>
+          </div>
+        </div>
+      </section>
+
+      {ocrError && (
+        <div className="mt-3 p-3 rounded-md border border-destructive/30 bg-destructive/5 text-destructive text-sm">
+          {ocrError}
+          <button
+            onClick={onDismissOcr}
+            className="ml-2 text-xs underline text-primary"
+            aria-label="Dismiss error"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="scan-value-strip">
+        <div>
+          <Search aria-hidden="true" /><span>Find a word, not a folder</span>
+        </div>
+        <span className="value-divider" />
+        <div>
+          <Pencil aria-hidden="true" /><span>Edit without starting over</span>
+        </div>
+        <span className="value-divider" />
+        <div>
+          <Download aria-hidden="true" /><span>Export when you need it</span>
+        </div>
+      </div>
+
+      <section className="recent-section">
+        <div className="section-heading-row">
+          <div>
+            <span className="eyebrow">YOUR WORKSPACE</span>
+            <h2>Recent scans</h2>
+          </div>
+          <Button variant="ghost" className="text-action" onClick={onOpenLibrary}>
+            View library
+            <ArrowRight aria-hidden="true" />
+          </Button>
+        </div>
+        <DocumentList
+          documents={documents.slice(0, 3)}
+          onOpenDocument={onOpenDocument}
+          compact
+        />
+      </section>
+    </div>
+  );
+}
+
+/* ---------- Library screen ---------- */
+function LibraryScreen({
+  documents,
+  onOpenDocument,
+  onNewScan,
+  favoritesOnly = false,
+}: {
+  documents: Document[];
+  onOpenDocument: (doc: Document) => void;
+  onNewScan: () => void;
+  favoritesOnly?: boolean;
+}) {
+  const rows = favoritesOnly
+    ? documents.slice(0, 2)
+    : documents.slice(0, 6);
+
+  return (
+    <div className="library-screen screen-enter">
+      <PageTitle
+        eyebrow={favoritesOnly ? "SAVED FOR LATER" : "YOUR WORKSPACE"}
+        title={favoritesOnly ? "Favorites" : "Your library"}
+        detail={
+          favoritesOnly
+            ? "The pages you reach for most."
+            : `${documents.length} documents · Last updated just now`
+        }
+        action={
+          <Button onClick={onNewScan}>
+            <Plus aria-hidden="true" /> New scan
+          </Button>
+        }
+      />
+      <div className="library-toolbar">
+        <div className="library-filter">
+          <Search aria-hidden="true" />
+          <span>Search your documents</span>
+          <kbd>⌘ K</kbd>
+        </div>
+        <div className="library-sort">
+          <span>Sort by</span>
+          <Button variant="outline" size="sm">
+            Last opened
+            <ChevronDown aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+      <div className="library-banner">
+        <span className="banner-icon"><Cloud aria-hidden="true" /></span>
+        <span>
+          <strong>Keep your originals, too.</strong>
+          <small>
+            Save original images and sync across devices with a paid plan.
+          </small>
+        </span>
+        <Button variant="ghost" className="text-action">
+          Explore plans
+          <ArrowRight aria-hidden="true" />
+        </Button>
+      </div>
+      <div className="document-list-heading">
+        <span>DOCUMENT</span>
+        <span>TYPE</span>
+        <span>PAGES</span>
+        <span>LAST OPENED</span>
+        <span aria-hidden="true" />
+      </div>
+      <DocumentList
+        documents={rows}
+        onOpenDocument={onOpenDocument}
+        compact={false}
+      />
+      <div className="library-footnote">
+        <span>
+          <ShieldCheck aria-hidden="true" /> Your free library syncs text only
+        </span>
+        <span>{documents.length} items</span>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Document list ---------- */
+function DocumentList({
+  documents,
+  onOpenDocument,
+  compact = false,
+}: {
+  documents: Document[];
+  onOpenDocument: (doc: Document) => void;
+  compact?: boolean;
+}) {
+  return (
+    <div className={compact ? "document-list compact-list" : "document-list"}>
+      {documents.map((doc) => (
+        <Button
+          variant="ghost"
+          key={doc.id}
+          className="document-row"
+          onClick={() => onOpenDocument(doc)}
+        >
+          <span className="document-thumbnail">
+            <DocumentGlyph kind={doc.kind} />
+            <span className="thumb-lines">
+              <i /><i /><i />
+            </span>
+          </span>
+          <span className="document-name-cell">
+            <strong>{doc.title}</strong>
+            <small>{doc.snippet}</small>
+          </span>
+          <span className="document-type-cell">
+            <span className={`type-dot type-${doc.kind}`} />
+            {doc.tag}
+          </span>
+          <span className="document-pages-cell">{doc.pages} page{s(doc.pages)}</span>
+          <span className="document-date-cell">{doc.createdAt}</span>
+          <span className="document-open-icon">
+            <ChevronRight aria-hidden="true" />
+          </span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function s(n: number) {
+  return n === 1 ? "" : "s";
+}
+
+/* ---------- Inbox ---------- */
+function InboxScreen({ onOpenDocument }: { onOpenDocument: () => void }) {
+  return (
+    <div className="screen-enter">
+      <PageTitle
+        eyebrow="NEEDS A HOME"
+        title="Inbox"
+        detail="A few pages are waiting for a collection."
+        action={
+          <Button variant="outline"><Check aria-hidden="true" /> Sort all 3</Button>
+        }
+      />
+      <div className="inbox-callout">
+        <span className="inbox-callout-icon"><Sparkles aria-hidden="true" /></span>
+        <span>
+          <strong>Suggestions are always yours to accept.</strong>
+          <small>Scribe never moves a document without your say.</small>
+        </span>
+      </div>
+      <div className="suggestion-list">
+        {[
+          {
+            title: "Westside Market · Receipt",
+            suggest: "Receipts",
+            reason: "Looks like a purchase receipt",
+          },
+          {
+            title: "Design review notes",
+            suggest: "Notes",
+            reason: "Handwritten meeting notes",
+          },
+          {
+            title: "Warranty registration",
+            suggest: "Forms",
+            reason: "A form with product details",
+          },
+        ].map((item) => (
+          <div className="suggestion-row" key={item.title}>
+            <span className="suggestion-page"><FileText aria-hidden="true" /></span>
+            <span className="suggestion-copy">
+              <strong>{item.title}</strong>
+              <small>{item.reason}</small>
+            </span>
+            <span className="suggested-collection">
+              <FolderHeart aria-hidden="true" />
+              <span>{item.suggest}</span>
+              <ChevronDown aria-hidden="true" />
+            </span>
+            <Button variant="outline" size="sm" onClick={onOpenDocument}>
+              Review
+            </Button>
+            <Button variant="ghost" size="icon" title="Dismiss suggestion">
+              <MoreHorizontal aria-hidden="true" />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Search ---------- */
+function SearchScreen({
+  onOpenDocument,
+  documents,
+}: {
+  onOpenDocument: () => void;
+  documents: Document[];
+}) {
+  return (
+    <div className="screen-enter search-screen">
+      <PageTitle
+        eyebrow="FIND A WORD, NOT A FOLDER"
+        title="Search your pages"
+        detail="Search titles, notes, receipts, and every recognized word."
+      />
+      <div className="search-box">
+        <Search aria-hidden="true" />
+        <span>Try “sourdough”, “meeting notes”, or a date…</span>
+        <kbd>⌘ K</kbd>
+      </div>
+      <div className="search-filters">
+        <span>FILTER BY</span>
+        <Button variant="outline" size="sm">
+          Any type
+          <ChevronDown aria-hidden="true" />
+        </Button>
+        <Button variant="outline" size="sm">
+          All dates
+          <ChevronDown aria-hidden="true" />
+        </Button>
+        <Button variant="outline" size="sm">
+          All collections
+          <ChevronDown aria-hidden="true" />
+        </Button>
+      </div>
+      <div className="search-empty-state">
+        <span className="empty-search-icon"><Search aria-hidden="true" /></span>
+        <strong>Your next search starts here.</strong>
+        <span>Every page you scan becomes searchable text.</span>
+      </div>
+      <div className="search-example">
+        <div className="search-example-heading">
+          <span>RECENTLY OPENED</span>
+          <Button variant="ghost" className="text-action" onClick={onOpenDocument}>
+            Open a sample
+            <ArrowRight aria-hidden="true" />
+          </Button>
+        </div>
+        <DocumentList
+          documents={documents.slice(0, 3)}
+          onOpenDocument={onOpenDocument as (doc: Document) => void}
+          compact
+        />
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Collections ---------- */
+function CollectionsScreen({ onOpenCollection }: { onOpenCollection: () => void }) {
+  return (
+    <div className="screen-enter">
+      <PageTitle
+        eyebrow="ORGANIZE YOUR LIBRARY"
+        title="Collections"
+        detail="Keep related pages together. Suggestions stay optional."
+        action={
+          <Button variant="outline"><Plus aria-hidden="true" /> New collection</Button>
+        }
+      />
+      <div className="collection-grid">
+        {[
+          { name: "Receipts", count: "12 documents", tone: "collection-mint", icon: FileSpreadsheet },
+          { name: "Notes", count: "8 documents", tone: "collection-coral", icon: BookOpen },
+          { name: "Personal", count: "5 documents", tone: "collection-gold", icon: LockKeyhole },
+          { name: "Forms", count: "3 documents", tone: "collection-blue", icon: ListChecks },
+        ].map(({ name, count, tone, icon: Icon }) => (
+          <Button
+            variant="ghost"
+            className={`collection-tile ${tone}`}
+            key={name}
+            onClick={onOpenCollection}
+          >
+            <span className="collection-icon"><Icon aria-hidden="true" /></span>
+            <span className="collection-copy">
+              <strong>{name}</strong>
+              <small>{count}</small>
+            </span>
+            <ArrowRight aria-hidden="true" />
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Settings ---------- */
+function SettingsScreen({
+  keepOnDevice,
+  setKeepOnDevice,
+  autoClean,
+  setAutoClean,
+}: {
+  keepOnDevice: boolean;
+  setKeepOnDevice: (value: boolean) => void;
+  autoClean: boolean;
+  setAutoClean: (value: boolean) => void;
+}) {
+  return (
+    <div className="screen-enter settings-screen">
+      <PageTitle
+        eyebrow="YOUR ACCOUNT"
+        title="Settings & privacy"
+        detail="Choose what feels right for your documents."
+      />
+      <section className="settings-section">
+        <div className="settings-section-heading">
+          <span className="settings-icon"><ShieldCheck aria-hidden="true" /></span>
+          <span>
+            <strong>Privacy</strong>
+            <small>You’re always in control of what leaves this device.</small>
+          </span>
+        </div>
+        <div className="settings-row">
+          <span className="settings-row-icon"><LockKeyhole aria-hidden="true" /></span>
+          <span className="settings-row-copy">
+            <strong>Keep everything on this device</strong>
+            <small>
+              OCR and cleanup stay offline. No page text or images are sent out.
+            </small>
+          </span>
+          <Switch
+            checked={keepOnDevice}
+            onCheckedChange={setKeepOnDevice}
+            aria-label="Keep everything on this device"
+          />
+        </div>
+        <div className="settings-row">
+          <span className="settings-row-icon"><WandSparkles aria-hidden="true" /></span>
+          <span className="settings-row-copy">
+            <strong>Auto-clean low-confidence pages</strong>
+            <small>
+              When a page is hard to read, Scribe can clean it on-device.
+            </small>
+          </span>
+          <Switch
+            checked={autoClean}
+            onCheckedChange={setAutoClean}
+            aria-label="Auto-clean low-confidence pages"
+            disabled={keepOnDevice}
+          />
+        </div>
+        <div className="settings-row settings-info-row">
+          <span className="settings-row-icon"><Cloud aria-hidden="true" /></span>
+          <span className="settings-row-copy">
+            <strong>What leaves this device</strong>
+            <small>
+              Nothing on the free plan. OCR runs in your browser. Upgrade to sync
+              across devices.
+            </small>
+          </span>
+          <Button variant="ghost" className="text-action">
+            View details
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        </div>
+      </section>
+      <section className="settings-section account-section">
+        <div className="settings-section-heading">
+          <span className="settings-icon"><Settings aria-hidden="true" /></span>
+          <span>
+            <strong>Account & data</strong>
+            <small>Take your work with you.</small>
+          </span>
+        </div>
+        <div className="settings-row">
+          <span className="settings-row-icon"><Download aria-hidden="true" /></span>
+          <span className="settings-row-copy">
+            <strong>Export my data</strong>
+            <small>Download your documents and edits in a portable archive.</small>
+          </span>
+          <Button variant="outline" size="sm">Export data</Button>
+        </div>
+        <div className="settings-row">
+          <span className="settings-row-icon"><Languages aria-hidden="true" /></span>
+          <span className="settings-row-copy">
+            <strong>Language</strong>
+            <small>English</small>
+          </span>
+          <Button variant="outline" size="sm">
+            Change
+            <ChevronDown aria-hidden="true" />
+          </Button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* ---------- Review screen ---------- */
+function ReviewScreen({
+  doc,
+  textVersion,
+  setTextVersion,
+  onBack,
+}: {
+  doc: Document;
+  textVersion: "Cleaned" | "Original";
+  setTextVersion: (version: "Cleaned" | "Original") => void;
+  onBack: () => void;
+}) {
+  const displayText = textVersion === "Cleaned" ? doc.recognizedText ?? SAMPLE_TEXT : doc.recognizedText ?? SAMPLE_TEXT;
+
+  return (
+    <div className="review-screen screen-enter">
+      <div className="review-heading-row">
+        <div>
+          <Button variant="ghost" className="back-link" onClick={onBack}>
+            <ArrowLeft aria-hidden="true" /> All scans
+          </Button>
+          <span className="eyebrow">
+            {doc.detail?.split("·")[0]} · {doc.pages} PAGE · {doc.createdAt}
+          </span>
+          <h1>{doc.title}</h1>
+        </div>
+        <div className="review-heading-actions">
+          <Button variant="outline"><Share2 aria-hidden="true" />Share</Button>
+          <Button><Download aria-hidden="true" />Export</Button>
+        </div>
+      </div>
+
+      <div className="review-toolbar">
+        <div className="review-toolbar-tabs">
+          <span className="toolbar-tab is-active">
+            <FileImage aria-hidden="true" /> Scan + text
+          </span>
+          <span className="toolbar-tab">
+            <BookOpen aria-hidden="true" /> Page 1 of 1
+          </span>
+        </div>
+        <div className="review-toolbar-actions">
+          <Button variant="ghost" size="icon" title="Copy text">
+            <Copy aria-hidden="true" />
+          </Button>
+          <Button variant="ghost" size="icon" title="More document actions">
+            <MoreHorizontal aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+
+      <div className="review-columns">
+        <section className="review-image-pane" aria-label="Original scan preview">
+          <div className="pane-heading">
+            <span>ORIGINAL SCAN</span>
+            <span className="scan-quality">
+              <span className="quality-dot" />
+              {doc.confidence != null
+                ? `Clear · ${doc.confidence.toFixed(0)}%`
+                : "Clear · 96%"}
+            </span>
+          </div>
+          <div className="scan-image-stage">
+            {doc.imageUrl ? (
+              <img
+                src={doc.imageUrl}
+                alt="Scanned document"
+                className="max-w-full max-h-full rounded-sm object-contain"
+              />
+            ) : (
+              <SampleReceipt />
+            )}
+          </div>
+          <div className="image-pane-footer">
+            <span>
+              <ShieldCheck aria-hidden="true" /> Image not saved on Free
+            </span>
+            <Button variant="ghost" className="text-action">
+              Keep original
+              <ArrowRight aria-hidden="true" />
+            </Button>
+          </div>
+        </section>
+
+        <section className="review-text-pane" aria-label="Recognized text">
+          <div className="text-pane-heading">
+            <div>
+              <span className="pane-heading-label">RECOGNIZED TEXT</span>
+              <span className="cleaned-badge">
+                <Sparkles aria-hidden="true" /> AI cleaned
+              </span>
+            </div>
+            <div className="text-version-toggle">
+              <Button
+                variant="ghost"
+                className={textVersion === "Original" ? "is-selected" : ""}
+                onClick={() => setTextVersion("Original")}
+              >
+                Original
+              </Button>
+              <Button
+                variant="ghost"
+                className={textVersion === "Cleaned" ? "is-selected" : ""}
+                onClick={() => setTextVersion("Cleaned")}
+              >
+                Cleaned
+              </Button>
+            </div>
+          </div>
+          <div className="document-title-edit">
+            <div>
+              <span className="document-title-label">DOCUMENT TITLE</span>
+              <strong>{doc.title}</strong>
+            </div>
+            <Button variant="ghost" size="icon" title="Edit title">
+              <Pencil aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="recognized-copy">
+            <p className="recognized-store">
+              {doc.kind === "receipt" ? "WESTSIDE MARKET & GOODS" : doc.title}
+            </p>
+            {doc.kind === "receipt" && (
+              <>
+                <p>1428 Juniper Ave · Oakland, CA</p>
+                <p className="recognized-date">
+                  August 22, 2026 <span>10:42 AM</span>
+                </p>
+                <div className="recognized-rule" />
+                <p className="recognized-item">
+                  <span>Organic sourdough</span>
+                  <span>$8.50</span>
+                </p>
+                <p className="recognized-item">
+                  <span>Seasonal greens</span>
+                  <span>$6.00</span>
+                </p>
+                <p className="recognized-item">
+                  <span>Whole milk · 1 gal</span>
+                  <span>$5.25</span>
+                </p>
+                <p className="recognized-item">
+                  <span>Stone fruit, loose</span>
+                  <span>$4.80</span>
+                </p>
+                <div className="recognized-rule" />
+                <p className="recognized-total">
+                  <span>TOTAL</span>
+                  <strong>$24.55</strong>
+                </p>
+              </>
+            )}
+            {!doc.isSample && doc.recognizedText && (
+              <>
+                <div className="recognized-rule" />
+                <p>{displayText}</p>
+              </>
+            )}
+            <span className="version-caption">
+              {textVersion === "Cleaned"
+                ? "Spacing corrected · Original text preserved"
+                : "Original on-device recognition"}
+            </span>
+          </div>
+          <div className="review-source-badge">
+            <CheckCircle2 aria-hidden="true" />
+            <span>
+              <strong>
+                {textVersion === "Cleaned" ? "Ready to use" : "Original text"}
+              </strong>
+              <small>
+                {textVersion === "Cleaned"
+                  ? "Changes checked against the scan."
+                  : "Your first-pass recognition, unchanged."}
+              </small>
+            </span>
+            <Button variant="ghost" size="sm">Show changes</Button>
+          </div>
+        </section>
+      </div>
+
+      <div className="quick-actions">
+        <span>USE THIS PAGE</span>
+        <Button variant="outline"><Languages aria-hidden="true" />Translate</Button>
+        <Button variant="outline"><Sparkles aria-hidden="true" />Summarize</Button>
+        <Button variant="outline"><ListChecks aria-hidden="true" />Action items</Button>
+        <Button variant="outline"><Tag aria-hidden="true" />Add tags</Button>
+      </div>
+      <div className="review-page-strip">
+        <span className="page-strip-label">
+          PAGES <strong>1</strong>
+        </span>
+        <span className="page-thumbnail active_page">
+          <span /><i /><i /><i />
+        </span>
+        <Button variant="ghost" size="icon" title="Add a page">
+          <Plus aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
