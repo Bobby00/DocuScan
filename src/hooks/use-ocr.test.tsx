@@ -1,3 +1,5 @@
+/// <reference types="vitest" />
+
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createWorker } from "tesseract.js";
 
