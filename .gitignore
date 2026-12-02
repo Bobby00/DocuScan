@@ -24,6 +24,9 @@
 .DS_Store
 *.pem
 
+# OCR language models (downloaded by tesseract.js at runtime)
+*.traineddata
+
 # debug
 npm-debug.log*
 yarn-debug.log*

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { createWorker } from "tesseract.js";
+import { createWorker, type LoggerMessage } from "tesseract.js";
 
 export type OcrLanguage = "eng" | "swa"; // English, Swahili (spec first-class languages)
 
@@ -24,15 +24,16 @@ interface UseOcrReturn {
 }
 
 export function useOcr(): UseOcrReturn {
-  // tesseract.js type definitions lag the runtime API, so the worker is held
-  // loosely and exercised through its real methods at runtime.
+  // tesseract.js v7: workers come pre-loaded; language is set at creation via
+  // createWorker(langs) and switched later with worker.reinitialize(lang).
   const workerRef = useRef<any>(null);
+  const currentLanguageRef = useRef<OcrLanguage>("eng");
   const [isLoading, setIsLoading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [isReady, setIsReady] = useState(false);
 
-  const initialize = useCallback(async (language: OcrLanguage) => {
+  const initialize = useCallback(async () => {
     if (workerRef.current) {
       setIsReady(true);
       return;
@@ -40,12 +41,17 @@ export function useOcr(): UseOcrReturn {
     setIsLoading(true);
     setError(null);
     try {
-      // Runtime API differs from the bundled type definitions; cast to any.
-      const worker: any = await createWorker();
+      // v7 API: createWorker(langs, oem, options). options.logger receives
+      // progress messages while recognizing.
+      const worker: any = await createWorker("eng", undefined, {
+        logger: (m: LoggerMessage) => {
+          if (m.status === "recognizing text") {
+            setProgress(Math.round((m.progress ?? 0) * 100));
+          }
+        },
+      });
       workerRef.current = worker;
-      await worker.load();
-      await worker.loadLanguage(language);
-      await worker.initialize(language);
+      currentLanguageRef.current = "eng";
       setIsReady(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "OCR failed to initialize");
@@ -56,32 +62,45 @@ export function useOcr(): UseOcrReturn {
 
   const recognize = useCallback(
     async (file: File, language: OcrLanguage = "eng") => {
-      if (!workerRef.current) {
-        await initialize(language);
-      }
+      await initialize();
       const worker: any = workerRef.current;
+
+      // Switch language if needed (v7 loads missing language data automatically).
+      if (currentLanguageRef.current !== language) {
+        await worker.reinitialize(language);
+        currentLanguageRef.current = language;
+      }
 
       setIsLoading(true);
       setError(null);
       setProgress(0);
 
       try {
-        await worker.loadLanguage(language);
-        await worker.initialize(language);
+        // Request text + blocks so we get per-word bounding boxes.
+        const result: any = await worker.recognize(file, {}, {
+          text: true,
+          blocks: true,
+        });
+        const page = result.data;
 
-        const result: any = await worker.recognize(file, {
-          progressCallback: (p: any) => setProgress(Math.round(p.progress * 100)),
+        const words: OcrWord[] = [];
+        page.blocks?.forEach((block: any) => {
+          block.paragraphs.forEach((para: any) => {
+            para.lines.forEach((line: any) => {
+              line.words.forEach((w: any) => {
+                words.push({
+                  text: w.text,
+                  confidence: w.confidence,
+                  bbox: [w.bbox.x0, w.bbox.y0, w.bbox.x1, w.bbox.y1],
+                });
+              });
+            });
+          });
         });
 
-        const words: OcrWord[] = (result.data.words ?? []).map((w: any) => ({
-          text: w.text,
-          confidence: w.confidence,
-          bbox: [w.bbox.x0, w.bbox.y0, w.bbox.x1, w.bbox.y1],
-        }));
-
         return {
-          text: result.data.text,
-          confidence: result.data.confidence,
+          text: page.text,
+          confidence: page.confidence,
           words,
         };
       } catch (err) {
