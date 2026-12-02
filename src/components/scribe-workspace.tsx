@@ -602,8 +602,6 @@ function ScanScreen({
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const triggerFile = () => fileInputRef.current?.click();
-
   return (
     <div className="scan-screen screen-enter">
       <section className="scan-welcome">
@@ -653,21 +651,25 @@ function ScanScreen({
             </div>
             <strong>Drop a file to scan</strong>
             <span>One page at a time</span>
+            {/* Visually hidden but focusable/clickable file input. The
+                <label> below forwards clicks to it, so it remains fully
+                keyboard- and screen-reader accessible and automatable. */}
             <input
-              ref={fileInputRef}
+              id="choose-file-input"
               type="file"
               accept="image/*"
-              className="hidden"
+              className="sr-only"
               onChange={(e) => onChoose(e.target.files?.[0] ?? null)}
             />
-            <Button
-              variant="outline"
-              className="choose-file-button"
-              onClick={triggerFile}
-              disabled={scanning}
-            >
-              Choose a file
-            </Button>
+            <label htmlFor="choose-file-input">
+              <Button
+                variant="outline"
+                className="choose-file-button"
+                disabled={scanning}
+              >
+                Choose a file
+              </Button>
+            </label>
           </div>
           <div className="upload-divider"><span>or</span></div>
           <Button className="sample-button" onClick={onTrySample} disabled={scanning}>

@@ -323,6 +323,19 @@
   color: var(--muted-foreground); font-family: var(--font-mono); font-size: 9px;
   letter-spacing: 0.08em; line-height: 1.4;
 }
+
+/* Visually hidden but focusable/clickable (for accessible file inputs etc.) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 .eyebrow-rule { width: 18px; height: 1px; background: var(--brand-warm); }
 .text-action {
   gap: 7px; color: var(--primary); font-size: 10px;
