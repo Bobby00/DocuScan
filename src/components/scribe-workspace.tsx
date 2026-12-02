@@ -435,11 +435,11 @@ export function ScribeWorkspace() {
           </div>
           <div className="topbar-breadcrumb">
             <span>
-              view === "scan"
+              {view === "scan"
                 ? "Get started"
                 : view === "review"
                   ? "All scans"
-                  : "Workspace"
+                  : "Workspace"}
             </span>
             <ChevronRight aria-hidden="true" />
             <strong>{viewLabel(view)}</strong>
