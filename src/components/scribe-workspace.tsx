@@ -620,7 +620,7 @@ export function ScribeWorkspace() {
               onNewScan={() => setView("scan")}
             />
           )}
-          {view === "inbox" && <InboxScreen onOpenDocument={() => setView("review")} />}
+          {view === "inbox" && <InboxScreen documents={documents} onOpenDocument={(doc) => { setReviewDoc(doc); setView("review"); }} />}
           {view === "search" && <SearchScreen onOpenDocument={() => setView("review")} documents={documents} />}
           {view === "favorites" && (
             <LibraryScreen
@@ -634,7 +634,7 @@ export function ScribeWorkspace() {
             />
           )}
           {view === "collections" && (
-            <CollectionsScreen onOpenCollection={() => setView("library")} />
+            <CollectionsScreen documents={documents} onOpenDocument={(doc) => { setReviewDoc(doc); setView("review"); }} />
           )}
           {view === "settings" && (
             <SettingsScreen
@@ -1133,15 +1133,19 @@ function s(n: number) {
 }
 
 /* ---------- Inbox ---------- */
-function InboxScreen({ onOpenDocument }: { onOpenDocument: () => void }) {
+function InboxScreen({ documents, onOpenDocument }: { documents: Document[]; onOpenDocument: (doc: Document) => void }) {
+  const unsortedDocs = documents.filter(d => d.tag === "Scan");
+
   return (
     <div className="screen-enter">
       <PageTitle
         eyebrow="NEEDS A HOME"
         title="Inbox"
-        detail="A few pages are waiting for a collection."
+        detail={unsortedDocs.length === 0 ? "Everything is organized." : `${unsortedDocs.length} pages are waiting for a collection.`}
         action={
-          <Button variant="outline"><Check aria-hidden="true" /> Sort all 3</Button>
+          unsortedDocs.length > 0 ? (
+            <Button variant="outline"><Check aria-hidden="true" /> Sort all {unsortedDocs.length}</Button>
+          ) : null
         }
       />
       <div className="inbox-callout">
@@ -1151,44 +1155,38 @@ function InboxScreen({ onOpenDocument }: { onOpenDocument: () => void }) {
           <small>Scribe never moves a document without your say.</small>
         </span>
       </div>
-      <div className="suggestion-list">
-        {[
-          {
-            title: "Westside Market · Receipt",
-            suggest: "Receipts",
-            reason: "Looks like a purchase receipt",
-          },
-          {
-            title: "Design review notes",
-            suggest: "Notes",
-            reason: "Handwritten meeting notes",
-          },
-          {
-            title: "Warranty registration",
-            suggest: "Forms",
-            reason: "A form with product details",
-          },
-        ].map((item) => (
-          <div className="suggestion-row" key={item.title}>
-            <span className="suggestion-page"><FileText aria-hidden="true" /></span>
-            <span className="suggestion-copy">
-              <strong>{item.title}</strong>
-              <small>{item.reason}</small>
-            </span>
-            <span className="suggested-collection">
-              <FolderHeart aria-hidden="true" />
-              <span>{item.suggest}</span>
-              <ChevronDown aria-hidden="true" />
-            </span>
-            <Button variant="outline" size="sm" onClick={onOpenDocument}>
-              Review
-            </Button>
-            <Button variant="ghost" size="icon" title="Dismiss suggestion">
-              <MoreHorizontal aria-hidden="true" />
-            </Button>
-          </div>
-        ))}
-      </div>
+      {unsortedDocs.length === 0 ? (
+        <div className="search-empty-state">
+          <span className="empty-search-icon"><Inbox aria-hidden="true" /></span>
+          <strong>Your inbox is empty.</strong>
+          <span>All your pages have a home.</span>
+        </div>
+      ) : (
+        <div className="suggestion-list">
+          {unsortedDocs.map((item) => (
+            <div className="suggestion-row" key={item.id}>
+              <span className="suggestion-page"><FileText aria-hidden="true" /></span>
+              <span className="suggestion-copy">
+                <strong>{item.title}</strong>
+                <small>{item.snippet}</small>
+              </span>
+              <span className="suggested-collection">
+                <FolderHeart aria-hidden="true" />
+                <span>{item.kind === "receipt" ? "Receipts" : item.kind === "notes" ? "Notes" : "Documents"}</span>
+                <ChevronDown aria-hidden="true" />
+              </span>
+              <Button variant="outline" size="sm" onClick={() => onOpenDocument(item)}>
+                Review
+              </Button>
+              <Button variant="ghost" size="icon" title="Dismiss suggestion" onClick={(e) => {
+                e.stopPropagation();
+              }}>
+                <MoreHorizontal aria-hidden="true" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1252,7 +1250,14 @@ function SearchScreen({
 }
 
 /* ---------- Collections ---------- */
-function CollectionsScreen({ onOpenCollection }: { onOpenCollection: () => void }) {
+function CollectionsScreen({ documents, onOpenDocument }: { documents: Document[]; onOpenDocument: (doc: Document) => void }) {
+  const collections = [
+    { name: "Receipts", tag: "receipt", icon: FileSpreadsheet, tone: "collection-mint" },
+    { name: "Notes", tag: "notes", icon: BookOpen, tone: "collection-coral" },
+    { name: "Personal", tag: "document", icon: LockKeyhole, tone: "collection-gold" },
+    { name: "Forms", tag: "form", icon: ListChecks, tone: "collection-blue" },
+  ];
+
   return (
     <div className="screen-enter">
       <PageTitle
@@ -1264,27 +1269,35 @@ function CollectionsScreen({ onOpenCollection }: { onOpenCollection: () => void 
         }
       />
       <div className="collection-grid">
-        {[
-          { name: "Receipts", count: "12 documents", tone: "collection-mint", icon: FileSpreadsheet },
-          { name: "Notes", count: "8 documents", tone: "collection-coral", icon: BookOpen },
-          { name: "Personal", count: "5 documents", tone: "collection-gold", icon: LockKeyhole },
-          { name: "Forms", count: "3 documents", tone: "collection-blue", icon: ListChecks },
-        ].map(({ name, count, tone, icon: Icon }) => (
-          <Button
-            variant="ghost"
-            className={`collection-tile ${tone}`}
-            key={name}
-            onClick={onOpenCollection}
-          >
-            <span className="collection-icon"><Icon aria-hidden="true" /></span>
-            <span className="collection-copy">
-              <strong>{name}</strong>
-              <small>{count}</small>
-            </span>
-            <ArrowRight aria-hidden="true" />
-          </Button>
-        ))}
+        {collections.map(({ name, tag, icon: Icon, tone }) => {
+          const colDocs = documents.filter(d => d.kind === tag || d.tag === name.toLowerCase());
+          return (
+            <Button
+              variant="ghost"
+              className={`collection-tile ${tone}`}
+              key={name}
+              onClick={() => {
+                if (colDocs.length > 0) {
+                  onOpenDocument(colDocs[0]);
+                }
+              }}
+            >
+              <span className="collection-icon"><Icon aria-hidden="true" /></span>
+              <span className="collection-copy">
+                <strong>{name}</strong>
+                <small>{colDocs.length} documents</small>
+              </span>
+              <ArrowRight aria-hidden="true" />
+            </Button>
+          );
+        })}
       </div>
+      {collections.some(c => documents.filter(d => d.kind === c.tag || d.tag === c.name.toLowerCase()).length > 0) && (
+        <div style={{ marginTop: 24 }}>
+          <span className="eyebrow">BROWSE BY COLLECTION</span>
+          <h2 style={{ fontFamily: "var(--font-display)", fontSize: "24px", fontWeight: 500, marginBottom: 16 }}>Choose a collection</h2>
+        </div>
+      )}
     </div>
   );
 }
