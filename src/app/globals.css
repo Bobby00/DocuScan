@@ -655,6 +655,98 @@
 .auth-modal .auth-footer { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 11px; color: var(--muted-foreground); }
 .auth-modal .auth-footer a { color: var(--primary); text-decoration: underline; cursor: pointer; }
 
+.title-input {
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 500;
+  border: none;
+  background: transparent;
+  color: var(--foreground);
+  outline: none;
+  padding: 0;
+}
+
+/* Sticky sidebar on desktop/tablet */
+@media (min-width: 821px) {
+  .workspace-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+  }
+}
+
+/* Pending files styles */
+.pending-files {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-soft);
+}
+.pending-files strong {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+}
+.pending-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.pending-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--card);
+  font-size: 11px;
+}
+.pending-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+.pending-remove {
+  background: none;
+  border: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 4px;
+}
+.pending-remove:hover { color: var(--destructive); }
+
+.start-ocr-button {
+  width: 100%;
+  height: 40px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Highlight animation for zero scans */
+.counter-pulse {
+  animation: pulse-red 2s infinite;
+}
+@keyframes pulse-red {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* Review screen title edit */
+.review-heading-actions button {
+  position: relative;
+}
+.review-heading-actions button span {
+  transition: opacity 0.2s;
+}
 /* ---------- Search ---------- */
 .search-screen .page-title-row { margin-bottom: 24px; }
 .search-box {

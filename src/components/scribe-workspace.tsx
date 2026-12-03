@@ -653,6 +653,8 @@ export function ScribeWorkspace() {
                 setView("library");
                 setReviewDoc(null);
               }}
+              setDocuments={setDocuments}
+              setReviewDoc={setReviewDoc}
             />
           )}
         </main>
@@ -1396,13 +1398,76 @@ function ReviewScreen({
   textVersion,
   setTextVersion,
   onBack,
+  setDocuments,
+  setReviewDoc,
 }: {
   doc: Document;
   textVersion: "Cleaned" | "Original";
   setTextVersion: (version: "Cleaned" | "Original") => void;
   onBack: () => void;
+  setDocuments: React.Dispatch<React.SetStateAction<Document[]>>;
+  setReviewDoc: React.Dispatch<React.SetStateAction<Document | null>>;
 }) {
-  const displayText = textVersion === "Cleaned" ? doc.recognizedText ?? SAMPLE_TEXT : doc.recognizedText ?? SAMPLE_TEXT;
+  const [editTitle, setEditTitle] = useState(false);
+  const [titleInput, setTitleInput] = useState(doc.title);
+  const [copied, setCopied] = useState(false);
+  const [exported, setExported] = useState(false);
+
+  const displayText = textVersion === "Cleaned"
+    ? (doc.cleanedText ?? doc.recognizedText ?? SAMPLE_TEXT)
+    : (doc.recognizedText ?? SAMPLE_TEXT);
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(displayText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleExport = () => {
+    const blob = new Blob([displayText], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${doc.title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setExported(true);
+    setTimeout(() => setExported(false), 2000);
+  };
+
+  const handleTranslate = () => {
+    // Simple placeholder translation - in production this would call an API
+    alert("Translation feature coming soon. For now, here's your text preview:\n\n" + displayText.slice(0, 200));
+  };
+
+  const handleSummarize = () => {
+    const lines = displayText.split(/\n+/).filter(l => l.trim());
+    const summary = lines.slice(0, 3).join(" ") + (lines.length > 3 ? "..." : "");
+    alert("Summary:\n\n" + summary);
+  };
+
+  const handleActionItems = () => {
+    const lines = displayText.split(/\n+/).filter(l => l.trim());
+    const items = lines.filter(l => /\d/.test(l) || /total|amount|price|cost/i.test(l));
+    alert("Action items:\n\n" + (items.length > 0 ? items.join("\n") : "No specific action items detected."));
+  };
+
+  const handleAddTags = () => {
+    const newTag = window.prompt("Enter tags (comma-separated):", "");
+    if (newTag) {
+      const tags = newTag.split(",").map(t => t.trim()).filter(Boolean);
+      setDocuments((prev) => prev.map(d => d.id === doc.id ? { ...d, tag: tags.join(", ") } : d));
+      setReviewDoc((prev) => prev ? { ...prev, tag: tags.join(", ") } : null);
+    }
+  };
+
+  const handleTitleSave = () => {
+    setDocuments((prev) => prev.map(d => d.id === doc.id ? { ...d, title: titleInput } : d));
+    setReviewDoc((prev) => prev ? { ...prev, title: titleInput } : null);
+    setEditTitle(false);
+  };
 
   return (
     <div className="review-screen screen-enter">
@@ -1414,11 +1479,32 @@ function ReviewScreen({
           <span className="eyebrow">
             {doc.detail?.split("·")[0]} · {doc.pages} PAGE · {doc.createdAt}
           </span>
-          <h1>{doc.title}</h1>
+          {editTitle ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="text"
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+                className="title-input"
+                autoFocus
+                onBlur={handleTitleSave}
+                onKeyDown={(e) => e.key === "Enter" && handleTitleSave()}
+              />
+              <Button variant="ghost" size="icon" onClick={handleTitleSave}>
+                <Check aria-hidden="true" />
+              </Button>
+            </div>
+          ) : (
+            <h1 onClick={() => { setEditTitle(true); setTitleInput(doc.title); }} style={{ cursor: "pointer" }}>{doc.title}</h1>
+          )}
         </div>
         <div className="review-heading-actions">
-          <Button variant="outline"><Share2 aria-hidden="true" />Share</Button>
-          <Button><Download aria-hidden="true" />Export</Button>
+          <Button variant="outline" onClick={handleCopy}>
+            {copied ? "Copied!" : <><Share2 aria-hidden="true" />Share</>}
+          </Button>
+          <Button onClick={handleExport}>
+            {exported ? "Exported!" : <><Download aria-hidden="true" />Export</>}
+          </Button>
         </div>
       </div>
 
@@ -1573,10 +1659,10 @@ function ReviewScreen({
 
       <div className="quick-actions">
         <span>USE THIS PAGE</span>
-        <Button variant="outline"><Languages aria-hidden="true" />Translate</Button>
-        <Button variant="outline"><Sparkles aria-hidden="true" />Summarize</Button>
-        <Button variant="outline"><ListChecks aria-hidden="true" />Action items</Button>
-        <Button variant="outline"><Tag aria-hidden="true" />Add tags</Button>
+        <Button variant="outline" onClick={handleTranslate}><Languages aria-hidden="true" />Translate</Button>
+        <Button variant="outline" onClick={handleSummarize}><Sparkles aria-hidden="true" />Summarize</Button>
+        <Button variant="outline" onClick={handleActionItems}><ListChecks aria-hidden="true" />Action items</Button>
+        <Button variant="outline" onClick={handleAddTags}><Tag aria-hidden="true" />Add tags</Button>
       </div>
       <div className="review-page-strip">
         <span className="page-strip-label">
