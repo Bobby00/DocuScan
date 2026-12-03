@@ -89,6 +89,121 @@ export interface ScanConsumeResult {
   reason: string;
 }
 
+// Batch scan result types
+export interface ScannedPageResult {
+  id: string;
+  fileName: string;
+  imageUrl: string;
+  title: string;
+  recognizedText: string;
+  cleanedText: string;
+  confidence: number;
+  pageCount: number;
+  contentType: DocumentKind | "unknown";
+  isProcessed: boolean;
+  processingError?: string;
+}
+
+export interface BatchScanResult {
+  id: string;
+  totalFiles: number;
+  successful: number;
+  failed: number;
+  groups: ScanGroup[];
+  results: ScannedPageResult[];
+  createdAt: string;
+}
+
+export interface ScanGroup {
+  id: string;
+  name: string;
+  description: string;
+  documentIds: string[];
+  icon: string;
+  color: string;
+}
+
+// Content-type detection from OCR text
+export function detectContentType(text: string): DocumentKind | "unknown" {
+  const lower = text.toLowerCase();
+  const total = lower.length;
+
+  const receiptKeywords = ["total", "subtotal", "tax", "receipt", "checkout", "cashier", "change", "balance due", "thank you", "sold by"];
+  const formKeywords = ["form", "application", "registration", "field", "checkbox", "signature", "date of birth", "ssn", "address"];
+  const notesKeywords = ["meeting", "notes", "agenda", "action item", "todo", "brainstorm", "idea", "sketch"];
+  const documentKeywords = ["agreement", "contract", "terms", "conditions", "party", "hereby", "whereas", "clause", "section"];
+
+  let receiptScore = 0;
+  let formScore = 0;
+  let notesScore = 0;
+  let documentScore = 0;
+
+  receiptKeywords.forEach(k => { if (lower.includes(k)) receiptScore += 1; });
+  formKeywords.forEach(k => { if (lower.includes(k)) formScore += 1; });
+  notesKeywords.forEach(k => { if (lower.includes(k)) notesScore += 1; });
+  documentKeywords.forEach(k => { if (lower.includes(k)) documentScore += 1; });
+
+  const scores = { receipt: receiptScore, form: formScore, notes: notesScore, document: documentScore };
+  const maxScore = Math.max(receiptScore, formScore, notesScore, documentScore);
+
+  if (maxScore === 0) return "unknown";
+  if (scores.receipt === maxScore) return "receipt";
+  if (scores.form === maxScore) return "form";
+  if (scores.notes === maxScore) return "notes";
+  return "document";
+}
+
+// Smart grouping: group scanned results by content similarity
+export function groupScanResults(results: ScannedPageResult[]): ScanGroup[] {
+  const groups: ScanGroup[] = [];
+  const used = new Set<string>();
+
+  const groupConfigs = [
+    { name: "Receipts", icon: "🧾", color: "collection-mint", keyword: ["total", "subtotal", "tax", "receipt", "checkout"], type: "receipt" },
+    { name: "Notes", icon: "📝", color: "collection-coral", keyword: ["meeting", "agenda", "notes", "todo", "idea"], type: "notes" },
+    { name: "Documents", icon: "📄", color: "collection-blue", keyword: ["agreement", "contract", "terms", "clause", "section"], type: "document" },
+    { name: "Forms", icon: "📋", color: "collection-gold", keyword: ["application", "registration", "signature", "field"], type: "form" },
+    { name: "Other", icon: "📎", color: "collection-gold", keyword: [], type: "unknown" },
+  ];
+
+  groupConfigs.forEach(config => {
+    const members: string[] = [];
+    results.forEach(r => {
+      if (used.has(r.id)) return;
+      const lower = r.recognizedText.toLowerCase();
+      if (config.keyword.length === 0 || config.keyword.some(k => lower.includes(k))) {
+        members.push(r.id);
+        used.add(r.id);
+      }
+    });
+    if (members.length > 0) {
+      groups.push({
+        id: `group-${config.name.toLowerCase()}`,
+        name: config.name,
+        description: `${members.length} page${members.length > 1 ? "s" : ""}`,
+        documentIds: members,
+        icon: config.icon,
+        color: config.color,
+      });
+    }
+  });
+
+  // Add remaining ungrouped results to "Other"
+  const ungrouped = results.filter(r => !used.has(r.id));
+  if (ungrouped.length > 0) {
+    groups.push({
+      id: "group-other",
+      name: "Other",
+      description: `${ungrouped.length} page${ungrouped.length > 1 ? "s" : ""}`,
+      documentIds: ungrouped.map(r => r.id),
+      icon: "📎",
+      color: "collection-gold",
+    });
+  }
+
+  return groups;
+}
+
 // Adapter contract. Every provider implements this so the rest of the app
 // stays database-agnostic.
 export interface DatabaseAdapter {

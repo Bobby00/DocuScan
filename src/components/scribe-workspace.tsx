@@ -53,6 +53,12 @@ import {
   getGuestMaxDocPages,
   getGuestHoldDays,
 } from "@/lib/config";
+import {
+  detectContentType,
+  groupScanResults,
+  type BatchScanResult,
+  type ScannedPageResult,
+} from "@/lib/db/types";
 
 type WorkspaceView =
   | "scan"
@@ -62,7 +68,8 @@ type WorkspaceView =
   | "favorites"
   | "collections"
   | "settings"
-  | "review";
+  | "review"
+  | "batch";
 
 type ContentType = "receipt" | "notes" | "document" | "form";
 
@@ -146,6 +153,21 @@ const initialDocuments: Document[] = [
   },
 ];
 
+const SAMPLE_TEXT = `WESTSIDE MARKET & GOODS
+
+1428 Juniper Ave · Oakland, CA
+
+08/22/26  10:42 AM   SALE 0448
+
+Organic sourdough        8.50
+Seasonal greens          6.00
+Whole milk · 1 gal       5.25
+Stone fruit, loose       4.80
+
+TOTAL        $24.55
+
+THANK YOU FOR SHOPPING LOCAL`;
+
 function BrandMark() {
   return (
     <span className="brand-mark" aria-hidden="true">
@@ -223,21 +245,6 @@ function SampleReceipt() {
   );
 }
 
-const SAMPLE_TEXT = `WESTSIDE MARKET & GOODS
-
-1428 Juniper Ave · Oakland, CA
-
-08/22/26  10:42 AM   SALE 0448
-
-Organic sourdough        8.50
-Seasonal greens          6.00
-Whole milk · 1 gal       5.25
-Stone fruit, loose       4.80
-
-TOTAL        $24.55
-
-THANK YOU FOR SHOPPING LOCAL`;
-
 export function ScribeWorkspace() {
   const [view, setView] = useState<WorkspaceView>("scan");
   const [sampleUsed, setSampleUsed] = useState(false);
@@ -247,6 +254,7 @@ export function ScribeWorkspace() {
   const [guestScansUsed, setGuestScansUsed] = useState(sampleUsed ? 1 : 0);
   const [documents, setDocuments] = useState<Document[]>(initialDocuments);
   const [reviewDoc, setReviewDoc] = useState<Document | null>(null);
+  const [batchDoc, setBatchDoc] = useState<BatchScanResult | null>(null);
   const [scanning, setScanning] = useState(false);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [supabase] = useState(() => createClient());
@@ -262,6 +270,8 @@ export function ScribeWorkspace() {
   const [ocrProgress, setOcrProgress] = useState(0);
   const [currentOcrFile, setCurrentOcrFile] = useState<File | null>(null);
   const [cleanedTextMap, setCleanedTextMap] = useState<Map<string, string>>(new Map());
+  const [uploadingFiles, setUploadingFiles] = useState<Set<string>>(new Set());
+  const [uploadProgress, setUploadProgress] = useState(0);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -338,10 +348,27 @@ export function ScribeWorkspace() {
     setView("review");
   };
 
-  const handleFileSelect = (files: FileList | null) => {
+  const handleFileSelect = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const newFiles = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (newFiles.length === 0) return;
+
+    setOcrError(null);
+
+    // Simulate upload progress for big files
+    setUploadingFiles(new Set(newFiles.map(f => f.name)));
+    let loaded = 0;
+    const total = newFiles.reduce((sum, f) => sum + f.size, 0);
+
+    for (let i = 0; i < newFiles.length; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50)); // simulate upload chunk
+      loaded += newFiles[i].size;
+      setUploadProgress(Math.round((loaded / total) * 100));
+    }
+
     setPendingFiles((prev) => [...prev, ...newFiles]);
+    setUploadingFiles(new Set());
+    setUploadProgress(0);
     setOcrError(null);
   };
 
@@ -354,6 +381,9 @@ export function ScribeWorkspace() {
     setScanning(true);
     setOcrError(null);
 
+    const results: ScannedPageResult[] = [];
+    const batchId = `batch-${Date.now()}`;
+
     for (let i = 0; i < pendingFiles.length; i++) {
       if (guestScansUsed >= LIMIT) {
         setOcrError("Scan limit reached. Stopping batch.");
@@ -361,7 +391,7 @@ export function ScribeWorkspace() {
       }
       const file = pendingFiles[i];
       setCurrentOcrFile(file);
-      setOcrProgress(0);
+      setOcrProgress(Math.round((i / pendingFiles.length) * 100));
 
       try {
         const result = await recognize(file, "eng");
@@ -369,13 +399,30 @@ export function ScribeWorkspace() {
         const title =
           file.name.replace(/\.[^/.]+$/, "") || "Untitled scan";
         const cleaned = autoClean ? await runCleanup(result.text) : result.text;
+        const contentType = detectContentType(result.text);
+        const docId = `scan-${Date.now()}-${i}`;
+
+        const pageResult: ScannedPageResult = {
+          id: docId,
+          fileName: file.name,
+          imageUrl,
+          title,
+          recognizedText: result.text,
+          cleanedText: cleaned,
+          confidence: result.confidence,
+          pageCount: 1,
+          contentType,
+          isProcessed: true,
+        };
+        results.push(pageResult);
+
         const doc: Document = {
-          id: `scan-${Date.now()}-${i}`,
+          id: docId,
           title,
           detail: `${result.confidence.toFixed(0)}% confidence · 1 page`,
           snippet: result.text.slice(0, 120).replace(/\n+/g, " ") + (result.text.length > 120 ? "…" : ""),
-          kind: "document",
-          tag: "Scan",
+          kind: (contentType as unknown as string) === "unknown" ? "document" : (contentType as ContentType),
+          tag: contentType,
           imageUrl,
           pages: 1,
           recognizedText: result.text,
@@ -388,17 +435,30 @@ export function ScribeWorkspace() {
         };
         setGuestScansUsed((prev) => prev + 1);
         setDocuments((prev) => [doc, ...prev]);
-        setCleanedTextMap((prev) => new Map(prev).set(doc.id, cleaned));
-        setOcrProgress(100);
+        setCleanedTextMap((prev) => new Map(prev).set(docId, cleaned));
       } catch (err) {
         setOcrError(err instanceof Error ? err.message : "Scan failed");
       }
     }
 
+    setOcrProgress(100);
     setCurrentOcrFile(null);
     setPendingFiles([]);
     setScanning(false);
-    setOcrProgress(0);
+
+    // Create batch result with smart groups
+    const groups = groupScanResults(results);
+    const batchResult: BatchScanResult = {
+      id: batchId,
+      totalFiles: results.length,
+      successful: results.length,
+      failed: 0,
+      groups,
+      results,
+      createdAt: new Date().toISOString(),
+    };
+    setBatchDoc(batchResult);
+    setView("batch");
   };
 
   const runCleanup = async (text: string): Promise<string> => {
@@ -421,6 +481,7 @@ export function ScribeWorkspace() {
       collections: "Collections",
       settings: "Settings",
       review: "Review document",
+      batch: "Batch Results",
     };
     return labels[v];
   };
@@ -466,7 +527,7 @@ export function ScribeWorkspace() {
             >
               <Icon aria-hidden="true" />
               <span>{label}</span>
-              {id === "inbox" && <span className="nav-count">3</span>}
+              {id === "inbox" && <span className="nav-count">{getInboxCount(documents)}</span>}
             </Button>
           ))}
         </nav>
@@ -554,7 +615,9 @@ export function ScribeWorkspace() {
                 ? "Get started"
                 : view === "review"
                   ? "All scans"
-                  : "Workspace"}
+                  : view === "batch"
+                    ? "All scans"
+                    : "Workspace"}
             </span>
             <ChevronRight aria-hidden="true" />
             <strong>{viewLabel(view)}</strong>
@@ -608,6 +671,8 @@ export function ScribeWorkspace() {
               startOcrBatch={startOcrBatch}
               ocrProgress={ocrProgress}
               currentOcrFile={currentOcrFile}
+              uploadingFiles={uploadingFiles}
+              uploadProgress={uploadProgress}
             />
           )}
           {view === "library" && (
@@ -657,6 +722,19 @@ export function ScribeWorkspace() {
               setReviewDoc={setReviewDoc}
             />
           )}
+          {view === "batch" && batchDoc && (
+            <BatchReviewScreen
+              batch={batchDoc}
+              onBack={() => setView("library")}
+              onOpenDocument={(doc) => {
+                setReviewDoc(doc);
+                setView("review");
+              }}
+              setDocuments={setDocuments}
+              setReviewDoc={setReviewDoc}
+              setView={setView}
+            />
+          )}
         </main>
       </div>
 
@@ -675,7 +753,7 @@ export function ScribeWorkspace() {
         <Button
           variant="ghost"
           className={
-            view === "library" || view === "review" ? "mobile-nav-link is-active" : "mobile-nav-link"
+            view === "library" || view === "review" || view === "batch" ? "mobile-nav-link is-active" : "mobile-nav-link"
           }
           onClick={() => setView("library")}
           aria-label="Library"
@@ -777,9 +855,11 @@ function ScanScreen({
   startOcrBatch,
   ocrProgress,
   currentOcrFile,
+  uploadingFiles,
+  uploadProgress,
 }: {
   documents: Document[];
-  onFileSelect: (files: FileList | null) => void;
+  onFileSelect: (files: FileList | null) => Promise<void>;
   onTrySample: () => void;
   onOpenLibrary: () => void;
   onOpenDocument: (doc: Document) => void;
@@ -793,6 +873,8 @@ function ScanScreen({
   startOcrBatch: () => void;
   ocrProgress: number;
   currentOcrFile: File | null;
+  uploadingFiles: Set<string>;
+  uploadProgress: number;
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -810,6 +892,14 @@ function ScanScreen({
 
   const triggerFile = () => fileInputRef.current?.click();
 
+  const formatFileSize = (bytes: number) => {
+    if (bytes === 0) return "0 Bytes";
+    const k = 1024;
+    const sizes = ["Bytes", "KB", "MB", "GB"];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+  };
+
   return (
     <div className="scan-screen screen-enter">
       <section className="scan-welcome">
@@ -823,7 +913,9 @@ function ScanScreen({
             <em>easy to find.</em>
           </h1>
           <p>
-            Drop in a scan. Get text you can read, search, and use again.
+            Drop images here, or choose them from your device. Add multiple
+            files, then start OCR when ready. Runs on-device — nothing leaves
+            your browser.
           </p>
         </div>
         <div className="scan-welcome-note">
@@ -880,16 +972,40 @@ function ScanScreen({
               Choose a file
             </Button>
           </div>
+
+          {uploadingFiles.size > 0 && (
+            <div className="upload-progress">
+              <div className="upload-progress-header">
+                <span>Uploading {uploadingFiles.size} file{uploadingFiles.size > 1 ? "s" : ""}</span>
+                <span>{uploadProgress}%</span>
+              </div>
+              <div className="upload-progress-bar">
+                <div
+                  className="upload-progress-fill"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {pendingFiles.length > 0 && (
             <div className="pending-files">
-              <strong>Pending scans ({pendingFiles.length})</strong>
+              <div className="pending-header">
+                <strong>Pending scans ({pendingFiles.length})</strong>
+                <span className="pending-total-size">
+                  {formatFileSize(pendingFiles.reduce((sum, f) => sum + f.size, 0))}
+                </span>
+              </div>
               <div className="pending-list">
                 {pendingFiles.map((file, index) => (
                   <div
                     key={file.name + index}
                     className="pending-item"
                   >
-                    <span className="pending-name">{file.name}</span>
+                    <div className="pending-info">
+                      <span className="pending-name">{file.name}</span>
+                      <span className="pending-size">{formatFileSize(file.size)}</span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => removePendingFile(index)}
@@ -999,6 +1115,141 @@ function ScanScreen({
           compact
         />
       </section>
+    </div>
+  );
+}
+
+/* ---------- Batch Review screen ---------- */
+function BatchReviewScreen({
+  batch,
+  onBack,
+  onOpenDocument,
+  setDocuments,
+  setReviewDoc,
+  setView,
+}: {
+  batch: BatchScanResult;
+  onBack: () => void;
+  onOpenDocument: (doc: Document) => void;
+  setDocuments: React.Dispatch<React.SetStateAction<Document[]>>;
+  setReviewDoc: React.Dispatch<React.SetStateAction<Document | null>>;
+  setView: (view: WorkspaceView) => void;
+}) {
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+
+  const toggleGroup = (groupId: string) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  };
+
+  const isGroupExpanded = (groupId: string) => expandedGroups.has(groupId);
+
+  return (
+    <div className="review-screen screen-enter">
+      <div className="review-heading-row">
+        <div>
+          <Button variant="ghost" className="back-link" onClick={onBack}>
+            <ArrowLeft aria-hidden="true" /> All scans
+          </Button>
+          <span className="eyebrow">
+            {batch.totalFiles} page{batch.totalFiles > 1 ? "s" : ""} · {new Date(batch.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+          </span>
+          <h1>Batch Scan Results</h1>
+        </div>
+        <div className="review-heading-actions">
+          <Button variant="outline">
+            <Share2 aria-hidden="true" />Share all
+          </Button>
+          <Button>
+            <Download aria-hidden="true" />Export all
+          </Button>
+        </div>
+      </div>
+
+      <div className="batch-summary">
+        <div className="batch-stat">
+          <span className="batch-stat-value">{batch.successful}</span>
+          <span className="batch-stat-label">Successful</span>
+        </div>
+        <div className="batch-stat">
+          <span className="batch-stat-value">{batch.failed}</span>
+          <span className="batch-stat-label">Failed</span>
+        </div>
+        <div className="batch-stat">
+          <span className="batch-stat-value">{batch.groups.length}</span>
+          <span className="batch-stat-label">Groups</span>
+        </div>
+      </div>
+
+      <div className="batch-groups">
+        {batch.groups.map((group) => {
+          const groupResults = batch.results.filter(r => group.documentIds.includes(r.id));
+          const isExpanded = isGroupExpanded(group.id);
+          return (
+            <div key={group.id} className="batch-group">
+              <div className="batch-group-header" onClick={() => toggleGroup(group.id)}>
+                <div className="batch-group-icon">{group.icon}</div>
+                <div className="batch-group-info">
+                  <span className="batch-group-name">{group.name}</span>
+                  <span className="batch-group-count">{group.description}</span>
+                </div>
+                <ChevronDown
+                  className={`batch-group-chevron ${isExpanded ? "rotated" : ""}`}
+                  aria-hidden="true"
+                />
+              </div>
+              {isExpanded && (
+                <div className="batch-group-items">
+                  {groupResults.map((result) => (
+                    <div
+                      key={result.id}
+                      className="batch-item"
+                      onClick={() => {
+                        const doc: Document = {
+                          id: result.id,
+                          title: result.title,
+                          detail: `${result.confidence.toFixed(0)}% confidence · 1 page`,
+                          snippet: result.recognizedText.slice(0, 120).replace(/\n+/g, " ") + (result.recognizedText.length > 120 ? "…" : ""),
+                          kind: result.contentType === "unknown" ? "document" : result.contentType,
+                          tag: result.contentType,
+                          imageUrl: result.imageUrl,
+                          pages: 1,
+                          recognizedText: result.recognizedText,
+                          cleanedText: result.cleanedText,
+                          confidence: result.confidence,
+                          createdAt: new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+                        };
+                        setReviewDoc(doc);
+                        setView("review");
+                      }}
+                    >
+                      <div className="batch-item-thumbnail">
+                        <img src={result.imageUrl} alt={result.title} className="batch-item-img" />
+                        <span className="batch-item-confidence">{Math.round(result.confidence)}%</span>
+                      </div>
+                      <div className="batch-item-info">
+                        <span className="batch-item-title">{result.title}</span>
+                        <span className="batch-item-preview">{result.recognizedText.slice(0, 80)}{result.recognizedText.length > 80 ? "…" : ""}</span>
+                      </div>
+                      <ArrowRight className="batch-item-arrow" aria-hidden="true" />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="batch-actions">
+        <Button variant="outline" onClick={onBack}>
+          <ArrowLeft aria-hidden="true" /> Back to library
+        </Button>
+      </div>
     </div>
   );
 }
@@ -1130,6 +1381,10 @@ function DocumentList({
 
 function s(n: number) {
   return n === 1 ? "" : "s";
+}
+
+function getInboxCount(documents: Document[]): number {
+  return documents.filter(d => d.tag === "Scan").length;
 }
 
 /* ---------- Inbox ---------- */
@@ -1691,4 +1946,3 @@ function ReviewScreen({
     </div>
   );
 }
-

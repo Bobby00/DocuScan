@@ -747,6 +747,172 @@
 .review-heading-actions button span {
   transition: opacity 0.2s;
 }
+
+/* Upload progress */
+.upload-progress {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-soft);
+}
+.upload-progress-header {
+  display: flex; justify-content: space-between; gap: 12px;
+  margin-bottom: 6px; font-size: 11px; color: var(--muted-foreground);
+  font-family: var(--font-mono);
+}
+.upload-progress-bar {
+  height: 6px; background: var(--border); border-radius: 3px; overflow: hidden;
+}
+.upload-progress-fill {
+  height: 100%; background: var(--primary); border-radius: 3px;
+  transition: width 0.3s ease;
+}
+
+/* Pending files */
+.pending-header {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin-bottom: 8px; gap: 12px;
+}
+.pending-total-size {
+  font-size: 10px; color: var(--muted-foreground); font-family: var(--font-mono);
+}
+.pending-list {
+  display: flex; flex-direction: column; gap: 6px;
+  margin-bottom: 10px;
+}
+.pending-item {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px; border: 1px solid var(--border); border-radius: 5px;
+  background: var(--card);
+}
+.pending-info {
+  display: flex; flex-direction: column; gap: 2px;
+}
+.pending-name {
+  font-size: 11px; color: var(--foreground); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; max-width: 140px;
+}
+.pending-size {
+  font-size: 9px; color: var(--muted-foreground); font-family: var(--font-mono);
+}
+.pending-remove {
+  background: none; border: none; color: var(--muted-foreground);
+  cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px;
+}
+.pending-remove:hover { color: var(--destructive); }
+
+.start-ocr-button {
+  width: 100%; height: 40px; font-size: 12px; font-weight: 600;
+}
+
+/* Counter pulse animation at zero scans */
+.counter-pulse {
+  animation: pulse-red 2s infinite;
+}
+@keyframes pulse-red {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* Batch groups */
+.batch-summary {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+  margin-bottom: 20px;
+}
+.batch-stat {
+  display: flex; flex-direction: column; align-items: center;
+  padding: 12px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--card);
+}
+.batch-stat-value {
+  font-size: 20px; font-weight: 700; color: var(--foreground);
+  font-family: var(--font-display);
+}
+.batch-stat-label {
+  font-size: 10px; color: var(--muted-foreground); font-family: var(--font-mono);
+  margin-top: 4px;
+}
+.batch-groups {
+  display: flex; flex-direction: column; gap: 12px;
+}
+.batch-group {
+  border: 1px solid var(--border); border-radius: 7px;
+  background: var(--card); overflow: hidden;
+}
+.batch-group-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; cursor: pointer;
+  background: var(--surface-soft);
+}
+.batch-group-header:hover { background: color-mix(in oklab, var(--primary) 5%, var(--card)); }
+.batch-group-icon {
+  font-size: 20px; width: 32px; height: 32px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 6px; background: var(--card);
+}
+.batch-group-info {
+  flex: 1; margin: 0 12px; min-width: 0;
+}
+.batch-group-name {
+  font-weight: 600; color: var(--foreground); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; font-size: 13px;
+}
+.batch-group-count {
+  font-size: 10px; color: var(--muted-foreground); font-family: var(--font-mono);
+  margin-top: 2px;
+}
+.batch-group-chevron {
+  width: 16px; height: 16px; color: var(--muted-foreground);
+  transition: transform 0.2s ease;
+}
+.batch-group-chevron.rotated { transform: rotate(180deg); }
+.batch-group-items {
+  padding: 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.batch-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--card); cursor: pointer;
+  transition: background 0.2s ease;
+}
+.batch-item:hover { background: color-mix(in oklab, var(--primary) 3%, var(--card)); }
+.batch-item-thumbnail {
+  position: relative; width: 64px; height: 64px;
+  border: 1px solid var(--border); border-radius: 5px;
+  background: var(--surface-soft); overflow: hidden;
+  flex-shrink: 0;
+}
+.batch-item-img {
+  width: 100%; height: 100%; object-fit: cover;
+}
+.batch-item-confidence {
+  position: absolute; bottom: 2px; right: 2px;
+  background: rgba(0,0,0,0.6); color: white;
+  font-size: 8px; padding: 2px 4px; border-radius: 3px;
+  font-family: var(--font-mono);
+}
+.batch-item-info {
+  flex: 1; min-width: 0;
+}
+.batch-item-title {
+  font-size: 12px; font-weight: 600; color: var(--foreground);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.batch-item-preview {
+  font-size: 10px; color: var(--muted-foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  margin-top: 2px;
+}
+.batch-item-arrow {
+  color: var(--muted-foreground);
+}
+
+.batch-actions {
+  display: flex; justify-content: flex-end; margin-top: 20px;
+  gap: 8px;
+}
+
 /* ---------- Search ---------- */
 .search-screen .page-title-row { margin-bottom: 24px; }
 .search-box {
