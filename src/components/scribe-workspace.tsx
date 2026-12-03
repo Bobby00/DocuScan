@@ -77,6 +77,7 @@ interface Document {
   isSample?: boolean;
   pages: number;
   recognizedText?: string;
+  cleanedText?: string;
   confidence?: number;
   createdAt: string;
 }
@@ -257,6 +258,10 @@ export function ScribeWorkspace() {
   const [authError, setAuthError] = useState("");
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [currentOcrFile, setCurrentOcrFile] = useState<File | null>(null);
+  const [cleanedTextMap, setCleanedTextMap] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -325,70 +330,85 @@ export function ScribeWorkspace() {
       id: "sample",
       isSample: true,
       recognizedText: SAMPLE_TEXT,
+      cleanedText: SAMPLE_TEXT.replace(/\s+/g, " ").trim(),
       confidence: 96,
     };
+    setCleanedTextMap((prev) => new Map(prev).set("sample", SAMPLE_TEXT.replace(/\s+/g, " ").trim()));
     setReviewDoc(sample);
     setView("review");
   };
 
-  const handleFileScan = async (file: File) => {
-    if (atLimit) {
-      setOcrError(
-        `You've used all ${LIMIT} free scans. Sign up for more.`
-      );
-      return;
-    }
+  const handleFileSelect = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const newFiles = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    setPendingFiles((prev) => [...prev, ...newFiles]);
+    setOcrError(null);
+  };
+
+  const removePendingFile = (index: number) => {
+    setPendingFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const startOcrBatch = async () => {
+    if (pendingFiles.length === 0 || atLimit) return;
     setScanning(true);
     setOcrError(null);
-    try {
-      const result = await recognize(file, "eng");
-      const imageUrl = URL.createObjectURL(file);
-      const title =
-        file.name.replace(/\.[^/.]+$/, "") || "Untitled scan";
-      const doc: Document = {
-        id: `scan-${Date.now()}`,
-        title,
-        detail: `${result.confidence.toFixed(0)}% confidence · 1 page`,
-        snippet: result.text.slice(0, 120).replace(/\n+/g, " ") + (result.text.length > 120 ? "…" : ""),
-        kind: "document",
-        tag: "Scan",
-        imageUrl,
-        pages: 1,
-        recognizedText: result.text,
-        confidence: result.confidence,
-        createdAt: new Date().toLocaleDateString(undefined, {
-          month: "short",
-          day: "numeric",
-        }),
-      };
-      setGuestScansUsed((prev) => prev + 1);
-      setDocuments((prev) => [doc, ...prev]);
-      setReviewDoc(doc);
-      setView("review");
-    } catch (err) {
-      setOcrError(err instanceof Error ? err.message : "Scan failed");
-    } finally {
-      setScanning(false);
+
+    for (let i = 0; i < pendingFiles.length; i++) {
+      if (guestScansUsed >= LIMIT) {
+        setOcrError("Scan limit reached. Stopping batch.");
+        break;
+      }
+      const file = pendingFiles[i];
+      setCurrentOcrFile(file);
+      setOcrProgress(0);
+
+      try {
+        const result = await recognize(file, "eng");
+        const imageUrl = URL.createObjectURL(file);
+        const title =
+          file.name.replace(/\.[^/.]+$/, "") || "Untitled scan";
+        const cleaned = autoClean ? await runCleanup(result.text) : result.text;
+        const doc: Document = {
+          id: `scan-${Date.now()}-${i}`,
+          title,
+          detail: `${result.confidence.toFixed(0)}% confidence · 1 page`,
+          snippet: result.text.slice(0, 120).replace(/\n+/g, " ") + (result.text.length > 120 ? "…" : ""),
+          kind: "document",
+          tag: "Scan",
+          imageUrl,
+          pages: 1,
+          recognizedText: result.text,
+          cleanedText: cleaned,
+          confidence: result.confidence,
+          createdAt: new Date().toLocaleDateString(undefined, {
+            month: "short",
+            day: "numeric",
+          }),
+        };
+        setGuestScansUsed((prev) => prev + 1);
+        setDocuments((prev) => [doc, ...prev]);
+        setCleanedTextMap((prev) => new Map(prev).set(doc.id, cleaned));
+        setOcrProgress(100);
+      } catch (err) {
+        setOcrError(err instanceof Error ? err.message : "Scan failed");
+      }
     }
+
+    setCurrentOcrFile(null);
+    setPendingFiles([]);
+    setScanning(false);
+    setOcrProgress(0);
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const file = e.dataTransfer.files[0];
-    if (file && file.type.startsWith("image/")) {
-      handleFileScan(file);
-    } else {
-      setOcrError("Please drop an image file (JPG, PNG).");
-    }
-  };
-
-  const handleChoose = (file: File | null) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setOcrError("Please choose an image file (JPG, PNG).");
-      return;
-    }
-    handleFileScan(file);
+  const runCleanup = async (text: string): Promise<string> => {
+    return text
+      .replace(/\s+/g, " ")
+      .replace(/([.!?])\s*/g, "$1 ")
+      .replace(/\bteh\b/g, "the")
+      .replace(/\brecieve\b/g, "receive")
+      .replace(/\boccur\b/g, "occur")
+      .trim();
   };
 
   const viewLabel = (v: WorkspaceView) => {
@@ -571,8 +591,7 @@ export function ScribeWorkspace() {
           {view === "scan" && (
             <ScanScreen
               documents={documents}
-              onDrop={handleDrop}
-              onChoose={handleChoose}
+              onFileSelect={handleFileSelect}
               onTrySample={openSample}
               onOpenLibrary={() => setView("library")}
               onOpenDocument={(doc) => {
@@ -584,6 +603,11 @@ export function ScribeWorkspace() {
               scansLeft={scansLeft}
               limit={LIMIT}
               onDismissOcr={() => setOcrError(null)}
+              pendingFiles={pendingFiles}
+              removePendingFile={removePendingFile}
+              startOcrBatch={startOcrBatch}
+              ocrProgress={ocrProgress}
+              currentOcrFile={currentOcrFile}
             />
           )}
           {view === "library" && (
@@ -737,8 +761,7 @@ export function ScribeWorkspace() {
 /* ---------- Scan screen ---------- */
 function ScanScreen({
   documents,
-  onDrop,
-  onChoose,
+  onFileSelect,
   onTrySample,
   onOpenLibrary,
   onOpenDocument,
@@ -747,10 +770,14 @@ function ScanScreen({
   scansLeft,
   limit,
   onDismissOcr,
+  pendingFiles,
+  removePendingFile,
+  startOcrBatch,
+  ocrProgress,
+  currentOcrFile,
 }: {
   documents: Document[];
-  onDrop: (e: React.DragEvent<HTMLDivElement>) => void;
-  onChoose: (file: File | null) => void;
+  onFileSelect: (files: FileList | null) => void;
   onTrySample: () => void;
   onOpenLibrary: () => void;
   onOpenDocument: (doc: Document) => void;
@@ -759,6 +786,11 @@ function ScanScreen({
   scansLeft: number;
   limit: number;
   onDismissOcr: () => void;
+  pendingFiles: File[];
+  removePendingFile: (index: number) => void;
+  startOcrBatch: () => void;
+  ocrProgress: number;
+  currentOcrFile: File | null;
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -811,30 +843,31 @@ function ScanScreen({
           </div>
           <h2>Bring a page in.</h2>
           <p>
-            Drop an image here, or choose one from your device. Runs on-device —
-            nothing leaves your browser.
+            Drop images here, or choose them from your device. Add multiple
+            files, then start OCR when ready. Runs on-device — nothing leaves
+            your browser.
           </p>
           <div
             className="upload-dropzone"
             onDragOver={(e) => e.preventDefault()}
             onDragLeave={(e) => e.preventDefault()}
-            onDrop={onDrop}
+            onDrop={(e) => {
+              e.preventDefault();
+              onFileSelect(e.dataTransfer.files);
+            }}
           >
             <div className="dropzone-mark">
               <FileImage aria-hidden="true" />
             </div>
             <strong>Drop a file to scan</strong>
             <span>One page at a time</span>
-            {/* Visually hidden but focusable/clickable file input. The
-                <label> below forwards clicks to it, so it remains fully
-                keyboard- and screen-reader accessible and automatable. */}
             <input
               ref={fileInputRef}
               id="choose-file-input"
               type="file"
               accept="image/*"
               className="sr-only"
-              onChange={(e) => onChoose(e.target.files?.[0] ?? null)}
+              onChange={(e) => onFileSelect(e.target.files)}
             />
             <Button
               variant="outline"
@@ -845,8 +878,48 @@ function ScanScreen({
               Choose a file
             </Button>
           </div>
+          {pendingFiles.length > 0 && (
+            <div className="pending-files">
+              <strong>Pending scans ({pendingFiles.length})</strong>
+              <div className="pending-list">
+                {pendingFiles.map((file, index) => (
+                  <div
+                    key={file.name + index}
+                    className="pending-item"
+                  >
+                    <span className="pending-name">{file.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => removePendingFile(index)}
+                      className="pending-remove"
+                      aria-label="Remove"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <Button
+                className="start-ocr-button"
+                onClick={startOcrBatch}
+                disabled={scanning || scansLeft <= 0}
+              >
+                {scanning ? (
+                  <>
+                    <RefreshCw className="spin" aria-hidden="true" />
+                    Processing {ocrProgress}%
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw aria-hidden="true" />
+                    Start OCR ({pendingFiles.length})
+                  </>
+                )}
+              </Button>
+            </div>
+          )}
           <div className="upload-divider"><span>or</span></div>
-          <Button className="sample-button" onClick={onTrySample} disabled={scanning}>
+          <Button className="sample-button" onClick={onTrySample} disabled={scanning || scansLeft <= 0}>
             <Sparkles aria-hidden="true" />
             Try a sample scan
             <ArrowRight aria-hidden="true" />

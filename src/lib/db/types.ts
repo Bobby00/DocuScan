@@ -16,6 +16,7 @@ export interface Document {
   content_type?: DocumentKind;
   tags: string[];
   is_favorite: boolean;
+  cleanedText?: string;
   deleted_at: string | null;
   purge_after: string | null;
   created_at: string;
