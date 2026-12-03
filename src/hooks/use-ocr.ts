@@ -65,6 +65,12 @@ export function useOcr(): UseOcrReturn {
       await initialize();
       const worker: any = workerRef.current;
 
+      if (!worker) {
+        const msg = "OCR worker is not initialized";
+        setError(msg);
+        throw new Error(msg);
+      }
+
       // Switch language if needed (v7 loads missing language data automatically).
       if (currentLanguageRef.current !== language) {
         await worker.reinitialize(language);
