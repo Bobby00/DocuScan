@@ -323,6 +323,11 @@ export function ScribeWorkspace() {
     setProfileMenuOpen(false);
   };
 
+  const handleOpenDocFromCollection = (doc: Document) => {
+    setReviewDoc(doc);
+    setView("review");
+  };
+
   const isSignedIn = !!user;
   const displayName = user?.email?.split("@")[0] || "Guest";
 
@@ -699,7 +704,7 @@ export function ScribeWorkspace() {
             />
           )}
           {view === "collections" && (
-            <CollectionsScreen documents={documents} onOpenDocument={(doc) => { setReviewDoc(doc); setView("review"); }} />
+            <CollectionsScreen documents={documents} onOpenDocument={handleOpenDocFromCollection} />
           )}
           {view === "settings" && (
             <SettingsScreen
