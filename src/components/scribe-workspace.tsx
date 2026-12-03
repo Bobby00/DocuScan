@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   ArrowLeft,
@@ -23,6 +23,8 @@ import {
   Languages,
   ListChecks,
   LockKeyhole,
+  LogIn,
+  LogOut,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -35,11 +37,13 @@ import {
   Star,
   Tag,
   Upload,
+  UserPlus,
   WandSparkles,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { createClient } from "@/lib/supabase/browser";
 import { useOcr } from "@/hooks/use-ocr";
 import { PRODUCT_NAME } from "@/lib/product";
 import {
@@ -244,6 +248,68 @@ export function ScribeWorkspace() {
   const [reviewDoc, setReviewDoc] = useState<Document | null>(null);
   const [scanning, setScanning] = useState(false);
   const [ocrError, setOcrError] = useState<string | null>(null);
+  const [supabase] = useState(() => createClient());
+  const [user, setUser] = useState<{ email: string; id: string } | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        setUser({ email: session.user.email ?? "", id: session.user.id });
+      }
+      setAuthLoading(false);
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (event: any, session: any) => {
+        if (session?.user) {
+          setUser({ email: session.user.email ?? "", id: session.user.id });
+        } else {
+          setUser(null);
+        }
+        setAuthLoading(false);
+      }
+    );
+    return () => {
+      authListener.subscription.unsubscribe();
+    };
+  }, [supabase]);
+
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError("");
+    const { error } = await supabase.auth.signInWithPassword({
+      email: authEmail,
+      password: authPassword,
+    });
+    if (error) setAuthError(error.message);
+  };
+
+  const handleSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError("");
+    const { error } = await supabase.auth.signUp({
+      email: authEmail,
+      password: authPassword,
+    });
+    if (error) setAuthError(error.message);
+    else setAuthError("Check your email to confirm your account.");
+  };
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    setUser(null);
+    setProfileMenuOpen(false);
+  };
+
+  const isSignedIn = !!user;
+  const displayName = user?.email?.split("@")[0] || "Guest";
 
   const { recognize, isLoading: ocrLoading, error: ocrWorkerError } = useOcr();
 
@@ -411,18 +477,47 @@ export function ScribeWorkspace() {
             <div className="quota-track">
               <span className={guestScansUsed > 0 ? "quota-used-one" : ""} />
             </div>
-            <span className="guest-card-foot">
+            <span className="guest-card-foot" onClick={() => { setAuthMode("signup"); setAuthModalOpen(true); }} style={{ cursor: "pointer" }}>
               {atLimit ? "Limit reached — sign up for more" : "Sign up for more scans"}
             </span>
           </div>
-          <div className="profile-row">
-            <span className="profile-avatar">G</span>
+          <div
+            className="profile-row"
+            onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+            style={{ cursor: "pointer" }}
+          >
+            <span className="profile-avatar">
+              {isSignedIn ? user?.email?.charAt(0).toUpperCase() : "G"}
+            </span>
             <span className="profile-copy">
-              <strong>Guest</strong>
-              <small>Free plan</small>
+              <strong>{isSignedIn ? user?.email : "Guest"}</strong>
+              <small>{isSignedIn ? "Signed in" : "Free plan"}</small>
             </span>
             <MoreHorizontal aria-hidden="true" />
           </div>
+          {profileMenuOpen && (
+            <div className="profile-dropdown">
+              {isSignedIn ? (
+                <>
+                  <div className="dropdown-item" onClick={() => setView("settings")}>
+                    <Settings aria-hidden="true" /> Settings
+                  </div>
+                  <div className="dropdown-item" onClick={handleSignOut}>
+                    <LogOut aria-hidden="true" /> Sign out
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="dropdown-item" onClick={() => { setProfileMenuOpen(false); setAuthMode("signin"); setAuthModalOpen(true); }}>
+                    <LogIn aria-hidden="true" /> Sign in
+                  </div>
+                  <div className="dropdown-item" onClick={() => { setProfileMenuOpen(false); setAuthMode("signup"); setAuthModalOpen(true); }}>
+                    <UserPlus aria-hidden="true" /> Sign up
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </aside>
 
@@ -448,11 +543,22 @@ export function ScribeWorkspace() {
             <span className="quota-chip">
               <span className="quota-dot" />
               {scansLeft} scans left
-              <span className="quota-chip-prompt">· Sign up for more</span>
+              <span
+                className="quota-chip-prompt"
+                onClick={() => { setAuthMode("signup"); setAuthModalOpen(true); }}
+                style={{ cursor: "pointer" }}
+                >· Sign up for more</span
+              >
             </span>
-            <Button variant="outline" className="sign-in-button">
-              Sign in
-            </Button>
+            {isSignedIn ? (
+              <Button variant="outline" className="sign-in-button" onClick={() => { setProfileMenuOpen(false); setAuthModalOpen(false); }}>
+                Sign out
+              </Button>
+            ) : (
+              <Button variant="outline" className="sign-in-button" onClick={() => { setAuthMode("signin"); setAuthModalOpen(true); }}>
+                Sign in
+              </Button>
+            )}
           </div>
         </header>
 
@@ -570,6 +676,60 @@ export function ScribeWorkspace() {
           <Settings /><span>Settings</span>
         </Button>
       </nav>
+
+      {!authLoading && authModalOpen && !isSignedIn && (
+        <div className="auth-modal-overlay" onClick={() => setAuthModalOpen(false)}>
+          <div className="auth-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{authMode === "signin" ? "Sign in" : "Create account"}</h2>
+            {authError && <p className="auth-error">{authError}</p>}
+            <form onSubmit={authMode === "signin" ? handleSignIn : handleSignUp}>
+              <label>
+                Email address
+                <input
+                  type="email"
+                  required
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="you@example.com"
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="••••••••"
+                />
+              </label>
+              <Button type="submit" className="w-full" disabled={!authEmail || !authPassword}>
+                {authMode === "signin" ? "Sign in" : "Create account"}
+              </Button>
+              <div className="auth-footer">
+                {authMode === "signin" ? "Don't have an account? " : "Already have an account? "}
+                <a onClick={(e) => { e.preventDefault(); setAuthMode(authMode === "signin" ? "signup" : "signin"); }}>
+                  {authMode === "signin" ? "Sign up" : "Sign in"}
+                </a>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {!authLoading && isSignedIn && profileMenuOpen && (
+        <div className="auth-modal-overlay" onClick={() => setProfileMenuOpen(false)}>
+          <div className="auth-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Account</h2>
+            <p>Signed in as {user?.email}</p>
+            <div className="auth-footer">
+              <Button variant="outline" onClick={() => setProfileMenuOpen(false)}>Close</Button>
+              <Button onClick={handleSignOut}>Sign out</Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -601,6 +761,20 @@ function ScanScreen({
   onDismissOcr: () => void;
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  // Cmd+J shortcut: focus the file input
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "j" && scansLeft > 0) {
+        e.preventDefault();
+        fileInputRef.current?.click();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [scansLeft]);
+
+  const triggerFile = () => fileInputRef.current?.click();
 
   return (
     <div className="scan-screen screen-enter">
@@ -655,21 +829,21 @@ function ScanScreen({
                 <label> below forwards clicks to it, so it remains fully
                 keyboard- and screen-reader accessible and automatable. */}
             <input
+              ref={fileInputRef}
               id="choose-file-input"
               type="file"
               accept="image/*"
               className="sr-only"
               onChange={(e) => onChoose(e.target.files?.[0] ?? null)}
             />
-            <label htmlFor="choose-file-input">
-              <Button
-                variant="outline"
-                className="choose-file-button"
-                disabled={scanning}
-              >
-                Choose a file
-              </Button>
-            </label>
+            <Button
+              variant="outline"
+              className="choose-file-button"
+              onClick={triggerFile}
+              disabled={scanning}
+            >
+              Choose a file
+            </Button>
           </div>
           <div className="upload-divider"><span>or</span></div>
           <Button className="sample-button" onClick={onTrySample} disabled={scanning}>
