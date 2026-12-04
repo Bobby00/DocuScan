@@ -80,14 +80,18 @@ alter table documents enable row level security;
 alter table pages enable row level security;
 
 -- Guests can only access their own rows (via token hash matching)
+drop policy if exists "guest_identities_own" on guest_identities;
 create policy "guest_identities_own" on guest_identities
   for all using (true); -- guests authenticate via token, not auth.users
 
+drop policy if exists "quota_ledger_own" on quota_ledger;
 create policy "quota_ledger_own" on quota_ledger
   for all using (true);
 
+drop policy if exists "documents_own" on documents;
 create policy "documents_own" on documents
   for all using (true);
 
+drop policy if exists "pages_own" on pages;
 create policy "pages_own" on pages
   for all using (true);
