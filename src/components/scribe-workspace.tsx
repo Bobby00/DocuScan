@@ -281,6 +281,14 @@ export function ScribeWorkspace() {
       if (res.ok) {
         const data = await res.json();
         setQuota(data);
+      } else if (res.status === 401) {
+        // No guest session yet — create one
+        await fetch("/api/v1/guest/session", { method: "POST" });
+        const res2 = await fetch("/api/v1/quota");
+        if (res2.ok) {
+          const data = await res2.json();
+          setQuota(data);
+        }
       }
     } catch (err) {
       console.error("Failed to fetch quota:", err);
