@@ -272,6 +272,26 @@ export function ScribeWorkspace() {
   const [cleanedTextMap, setCleanedTextMap] = useState<Map<string, string>>(new Map());
   const [uploadingFiles, setUploadingFiles] = useState<Set<string>>(new Set());
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [quota, setQuota] = useState<{ balance: number; tier: string; chip: string } | null>(null);
+  const [quotaLoading, setQuotaLoading] = useState(true);
+
+  const fetchQuota = async () => {
+    try {
+      const res = await fetch("/api/v1/quota");
+      if (res.ok) {
+        const data = await res.json();
+        setQuota(data);
+      }
+    } catch (err) {
+      console.error("Failed to fetch quota:", err);
+    } finally {
+      setQuotaLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchQuota();
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -328,18 +348,41 @@ export function ScribeWorkspace() {
     setView("review");
   };
 
+  const consumeScan = async (idempotencyKey: string) => {
+    try {
+      const res = await fetch("/api/v1/scans/consume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idempotencyKey }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setQuota((prev) => (prev ? { ...prev, balance: data.balance_after } : prev));
+        return data;
+      }
+    } catch (err) {
+      console.error("Failed to consume scan:", err);
+    }
+    return null;
+  };
+
   const isSignedIn = !!user;
   const displayName = user?.email?.split("@")[0] || "Guest";
 
   const { recognize, isLoading: ocrLoading, error: ocrWorkerError } = useOcr();
 
-  const scansLeft = LIMIT - guestScansUsed;
+  const scansLeft = quota?.balance ?? LIMIT;
   const counter = counterState(scansLeft);
   const atLimit = scansLeft <= 0;
 
-  const openSample = () => {
+  const openSample = async () => {
+    if (scansLeft <= 0) return;
     setSampleUsed(true);
-    setGuestScansUsed((prev) => Math.min(prev + 1, LIMIT));
+    const consumeResult = await consumeScan("sample-scan");
+    if (!consumeResult || !consumeResult.consumed) {
+      setOcrError("Unable to consume scan. Quota may be exhausted.");
+      return;
+    }
     const sample: Document = {
       ...initialDocuments[0],
       id: "sample",
@@ -390,7 +433,7 @@ export function ScribeWorkspace() {
     const batchId = `batch-${Date.now()}`;
 
     for (let i = 0; i < pendingFiles.length; i++) {
-      if (guestScansUsed >= LIMIT) {
+      if (scansLeft <= 0) {
         setOcrError("Scan limit reached. Stopping batch.");
         break;
       }
@@ -406,6 +449,13 @@ export function ScribeWorkspace() {
         const cleaned = autoClean ? await runCleanup(result.text) : result.text;
         const contentType = detectContentType(result.text);
         const docId = `scan-${Date.now()}-${i}`;
+
+        // Consume scan via API
+        const consumeResult = await consumeScan(`scan:${docId}`);
+        if (!consumeResult || !consumeResult.consumed) {
+          setOcrError("Unable to consume scan. Quota may be exhausted.");
+          break;
+        }
 
         const pageResult: ScannedPageResult = {
           id: docId,
@@ -438,7 +488,6 @@ export function ScribeWorkspace() {
             day: "numeric",
           }),
         };
-        setGuestScansUsed((prev) => prev + 1);
         setDocuments((prev) => [doc, ...prev]);
         setCleanedTextMap((prev) => new Map(prev).set(docId, cleaned));
       } catch (err) {
