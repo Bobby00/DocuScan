@@ -87,6 +87,7 @@ interface Document {
   recognizedText?: string;
   cleanedText?: string;
   confidence?: number;
+  was_forced?: boolean;  // D5: forced scan flag
   createdAt: string;
 }
 
@@ -275,6 +276,7 @@ export function ScribeWorkspace() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [quota, setQuota] = useState<{ balance: number; tier: string; chip: string } | null>(null);
   const [quotaLoading, setQuotaLoading] = useState(true);
+  const [forcedScanDialog, setForcedScanDialog] = useState<{ file: File; confidence: number; resolve: ((value: "scan" | "retake" | "cancel") => void) | null } | null>(null);
 
   const fetchQuota = async () => {
     try {
@@ -462,12 +464,7 @@ export function ScribeWorkspace() {
       setOcrProgress(Math.round((i / pendingFiles.length) * 100));
 
       try {
-        const consumeResult = await consumeScan(`scan:${Date.now()}-${i}`);
-        if (!consumeResult || !consumeResult.consumed) {
-          setOcrError("Unable to consume scan. Quota may be exhausted.");
-          break;
-        }
-
+        // Step 1: Run OCR first (before consuming scan quota)
         const recognizeWithTimeout = async (file: File, timeoutMs: number = 30000) => {
           const timeout = new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error("OCR timed out")), timeoutMs)
@@ -476,6 +473,38 @@ export function ScribeWorkspace() {
         };
 
         const result = await recognizeWithTimeout(file);
+        const confidence = result.confidence || 0;
+
+        // Step 2: Check confidence - forced scan gate (D5)
+        let isForced = false;
+        if (confidence < 60) {
+          const userDecision = await new Promise<"scan" | "retake" | "cancel">((resolve) => {
+            setForcedScanDialog({
+              file,
+              confidence,
+              resolve,
+            });
+          });
+
+          if (userDecision === "retake") {
+            // Skip this file, don't consume - user wants to retake
+            continue;
+          }
+          if (userDecision === "cancel") {
+            setOcrError("Batch cancelled by user.");
+            break;
+          }
+          isForced = true; // User chose "Scan anyway"
+        }
+
+        // Step 3: Consume scan only after OCR confirms page is readable or user forces it
+        const consumeResult = await consumeScan(`scan:${Date.now()}-${i}`);
+        if (!consumeResult || !consumeResult.consumed) {
+          setOcrError("Unable to consume scan. Quota may be exhausted.");
+          break;
+        }
+
+        // Step 4: Process result
         const imageUrl = URL.createObjectURL(file);
         const title =
           file.name.replace(/\.[^/.]+$/, "") || "Untitled scan";
@@ -494,13 +523,14 @@ export function ScribeWorkspace() {
           pageCount: 1,
           contentType,
           isProcessed: true,
+          was_forced: isForced,
         };
         results.push(pageResult);
 
         const doc: Document = {
           id: docId,
           title,
-          detail: `${result.confidence.toFixed(0)}% confidence · 1 page`,
+          detail: `${result.confidence.toFixed(0)}% confidence · 1 page${isForced ? " · Forced scan" : ""}`,
           snippet: result.text.slice(0, 120).replace(/\n+/g, " ") + (result.text.length > 120 ? "…" : ""),
           kind: (contentType as unknown as string) === "unknown" ? "document" : (contentType as ContentType),
           tag: contentType,
@@ -509,6 +539,7 @@ export function ScribeWorkspace() {
           recognizedText: result.text,
           cleanedText: cleaned,
           confidence: result.confidence,
+          was_forced: isForced,
           createdAt: new Date().toLocaleDateString(undefined, {
             month: "short",
             day: "numeric",
@@ -529,13 +560,79 @@ export function ScribeWorkspace() {
   };
 
   const runCleanup = async (text: string): Promise<string> => {
-    return text
+    let cleaned = text;
+
+    // 1. Fix common OCR character substitutions (conservative - only where context is clear)
+    cleaned = cleaned
+      // Fix common OCR number-letter confusions in specific contexts
+      .replace(/\b0(?=[a-z])/gi, "o")       // leading 0 before letter → o (e.g., "0ctober" → "october")
+      .replace(/\b1(?=[a-z])/gi, "l")       // leading 1 before letter → l
+      .replace(/([a-z])0\b/gi, "$1o")       // trailing 0 after letter → o
+      .replace(/([a-z])1\b/gi, "$1l")       // trailing 1 after letter → l
+
+    // 2. Fix common OCR word errors
+    const wordFixes: Record<string, string> = {
+      "teh": "the",
+      "recieve": "receive",
+      "occur": "occur",
+      "occured": "occurred",
+      "occuring": "occurring",
+      "reciept": "receipt",
+      "receiept": "receipt",
+      "seperate": "separate",
+      "seperately": "separately",
+      "occassion": "occasion",
+      "occassional": "occasional",
+      "definately": "definitely",
+      "definate": "definite",
+      "goverment": "government",
+      "govermental": "governmental",
+      "seperation": "separation",
+      "accomodate": "accommodate",
+      "accomodation": "accommodation",
+      "embarass": "embarrass",
+      "embarassing": "embarrassing",
+      "reccommend": "recommend",
+      "happend": "happened",
+    };
+    cleaned = cleaned.replace(/\b([a-zA-Z]+)\b/g, (match) => {
+      const lower = match.toLowerCase();
+      if (wordFixes[lower]) {
+        // Preserve original casing
+        if (match === match.toUpperCase()) return wordFixes[lower].toUpperCase();
+        if (match[0] === match[0].toUpperCase()) return wordFixes[lower][0].toUpperCase() + wordFixes[lower].slice(1);
+        return wordFixes[lower];
+      }
+      return match;
+    });
+
+    // 3. Fix spacing around numbers, currency, and punctuation
+    cleaned = cleaned
+      // Space between number and currency symbol: "$5" → "$ 5" is wrong, but "5 $" → "5$" 
+      .replace(/(\d)\s*([$€£¥])\s*(\d)/g, "$1$2$3")   // "5 $ 10" → "5$10"
+      .replace(/([$€£¥])\s*(\d)/g, "$1$2")             // "$ 5" → "$5"
+      .replace(/(\d)\s*([$€£¥])/g, "$1$2")             // "5 $" → "5$"
+      // Space after periods, commas, colons, semicolons
+      .replace(/([.!?;:,])([^\s\d])/g, "$1 $2")        // "word.word" → "word. word"
+      // Space before opening parens, after closing parens
+      .replace(/(\w)\s*(\()/, "$1 ($2")                // "word(" → "word ("
+      .replace(/(\))\s*(\w)/g, "$1 $2")                // ")word" → ") word"
+      // Fix multiple spaces
       .replace(/\s+/g, " ")
-      .replace(/([.!?])\s*/g, "$1 ")
-      .replace(/\bteh\b/g, "the")
-      .replace(/\brecieve\b/g, "receive")
-      .replace(/\boccur\b/g, "occur")
       .trim();
+
+    // 4. Fix common line-break issues (words split across lines)
+    cleaned = cleaned.replace(/([a-z])-\s*\n\s*([a-z])/g, "$1$2");  // "word-\nword" → "wordword"
+
+    // 5. Remove repeated characters (OCR artifacts like "heeeello")
+    cleaned = cleaned.replace(/([a-zA-Z])\1{3,}/g, "$1$1");  // "heeeello" → "hello"
+
+    // 6. Fix common spacing issues around punctuation
+    cleaned = cleaned
+      .replace(/\s+([.!?;:])/g, "$1")        // "word ." → "word."
+      .replace(/([.!?;:])\s{2,}/g, "$1 ")    // "word.  next" → "word. next"
+
+    return cleaned.trim();
   };
 
   const viewLabel = (v: WorkspaceView) => {
@@ -800,6 +897,17 @@ export function ScribeWorkspace() {
               setView={setView}
             />
           )}
+          {forcedScanDialog && (
+            <ScanQualityDialog
+              file={forcedScanDialog.file}
+              confidence={forcedScanDialog.confidence}
+              scansLeft={scansLeft}
+              onResolve={(decision) => {
+                forcedScanDialog.resolve?.(decision);
+                setForcedScanDialog(null);
+              }}
+            />
+          )}
         </main>
       </div>
 
@@ -898,6 +1006,88 @@ export function ScribeWorkspace() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/* ---------- Scan Quality Dialog (forced scan gate D5) ---------- */
+function ScanQualityDialog({
+  file,
+  confidence,
+  scansLeft,
+  onResolve,
+}: {
+  file: File;
+  confidence: number;
+  scansLeft: number;
+  onResolve: (decision: "scan" | "retake" | "cancel") => void;
+}) {
+  return (
+    <div className="review-screen screen-enter">
+      <div className="review-screen screen-enter" style={{ zIndex: 1000 }}>
+        <div className="review-heading-row">
+          <div>
+            <span className="eyebrow">SCAN QUALITY WARNING</span>
+            <h1>Low Quality Scan</h1>
+          </div>
+          <div className="review-heading-actions">
+            <Button variant="ghost" onClick={() => onResolve("cancel")}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+
+        <div className="review-columns" style={{ padding: "24px 40px" }}>
+          <section className="review-image-pane">
+            <div className="pane-heading">
+              <span>FILE TO SCAN</span>
+              <span className="scan-quality">
+                <span className="quality-dot" style={{ background: "var(--destructive)" }} />
+                Low confidence
+              </span>
+            </div>
+            <div className="scan-image-stage">
+              {file instanceof File && file.type.startsWith("image/") ? (
+                <img
+                  src={URL.createObjectURL(file)}
+                  alt="Document to scan"
+                  className="max-w-full max-h-full rounded-sm object-contain"
+                />
+              ) : (
+                <div style={{ width: "100%", height: 200, background: "var(--surface-soft)", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 7, color: "var(--muted-foreground)" }}>
+                  Cannot preview file
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="review-text-pane">
+            <div className="text-pane-heading">
+              <span>CONFIDENCE SCORE</span>
+              <span style={{ color: "var(--destructive)", fontWeight: 700 }}>
+                {Math.round(confidence)}%
+              </span>
+            </div>
+            <div className="recognized-copy">
+              <p>The OCR engine could only confidently read {Math.round(confidence)}% of this page.</p>
+              <p>This may result in poor text recognition. You can:</p>
+              <ul style={{ marginLeft: 20, marginTop: 10, color: "var(--muted-foreground)" }}>
+                <li><strong>Retake:</strong> Skip this page and rescan it with better lighting or focus.</li>
+                <li><strong>Scan anyway:</strong> Consume 1 scan and proceed with low-confidence text.</li>
+              </ul>
+            </div>
+
+            <div style={{ marginTop: 24, display: "flex", gap: 12, justifyContent: "flex-end" }}>
+              <Button variant="ghost" onClick={() => onResolve("retake")}>
+                Retake Scan
+              </Button>
+              <Button variant="outline" onClick={() => onResolve("scan")}>
+                Scan Anyway ({scansLeft} left)
+              </Button>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
   );
 }

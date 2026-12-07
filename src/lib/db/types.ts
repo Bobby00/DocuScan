@@ -17,6 +17,7 @@ export interface Document {
   tags: string[];
   is_favorite: boolean;
   cleanedText?: string;
+  was_forced?: boolean;  // D5: forced scan flag
   deleted_at: string | null;
   purge_after: string | null;
   created_at: string;
@@ -101,6 +102,7 @@ export interface ScannedPageResult {
   pageCount: number;
   contentType: DocumentKind | "unknown";
   isProcessed: boolean;
+  was_forced?: boolean;  // D5: forced scan flag
   processingError?: string;
 }
 
