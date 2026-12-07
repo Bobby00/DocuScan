@@ -440,6 +440,20 @@ export function ScribeWorkspace() {
     const results: ScannedPageResult[] = [];
     const batchId = `batch-${Date.now()}`;
 
+    // Ensure we have a guest session before consuming scans
+    try {
+      const sessionRes = await fetch("/api/v1/guest/session", { method: "POST" });
+      if (!sessionRes.ok) {
+        setOcrError("Failed to initialize guest session.");
+        setScanning(false);
+        return;
+      }
+    } catch (err) {
+      setOcrError("Failed to connect to server. Please check your connection.");
+      setScanning(false);
+      return;
+    }
+
     for (let i = 0; i < pendingFiles.length; i++) {
       if (scansLeft <= 0) {
         setOcrError("Scan limit reached. Stopping batch.");
@@ -450,20 +464,28 @@ export function ScribeWorkspace() {
       setOcrProgress(Math.round((i / pendingFiles.length) * 100));
 
       try {
-        const result = await recognize(file, "eng");
+        // Consume scan quota FIRST, before running OCR
+        const consumeResult = await consumeScan(`scan:${Date.now()}-${i}`);
+        if (!consumeResult || !consumeResult.consumed) {
+          setOcrError("Unable to consume scan. Quota may be exhausted.");
+          break;
+        }
+
+        // Run OCR with a timeout so it doesn't hang forever
+        const recognizeWithTimeout = async (file: File, timeoutMs: number = 30000) => {
+          const timeout = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("OCR timed out")), timeoutMs)
+          );
+          return Promise.race([recognize(file, "eng"), timeout]);
+        };
+
+        const result = await recognizeWithTimeout(file);
         const imageUrl = URL.createObjectURL(file);
         const title =
           file.name.replace(/\.[^/.]+$/, "") || "Untitled scan";
         const cleaned = autoClean ? await runCleanup(result.text) : result.text;
         const contentType = detectContentType(result.text);
         const docId = `scan-${Date.now()}-${i}`;
-
-        // Consume scan via API
-        const consumeResult = await consumeScan(`scan:${docId}`);
-        if (!consumeResult || !consumeResult.consumed) {
-          setOcrError("Unable to consume scan. Quota may be exhausted.");
-          break;
-        }
 
         const pageResult: ScannedPageResult = {
           id: docId,
@@ -499,7 +521,9 @@ export function ScribeWorkspace() {
         setDocuments((prev) => [doc, ...prev]);
         setCleanedTextMap((prev) => new Map(prev).set(docId, cleaned));
       } catch (err) {
-        setOcrError(err instanceof Error ? err.message : "Scan failed");
+        const msg = err instanceof Error ? err.message : "Scan failed";
+        setOcrError(prev => (prev ? `${prev}; ${msg} (${file.name})` : `Scan failed: ${file.name}`));
+        // Continue with next file instead of stopping
       }
     }
 
