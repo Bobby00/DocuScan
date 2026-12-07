@@ -39,6 +39,7 @@ import {
   Upload,
   UserPlus,
   WandSparkles,
+  X,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -282,7 +283,6 @@ export function ScribeWorkspace() {
         const data = await res.json();
         setQuota(data);
       } else if (res.status === 401) {
-        // No guest session yet — create one
         await fetch("/api/v1/guest/session", { method: "POST" });
         const res2 = await fetch("/api/v1/quota");
         if (res2.ok) {
@@ -351,11 +351,6 @@ export function ScribeWorkspace() {
     setProfileMenuOpen(false);
   };
 
-  const handleOpenDocFromCollection = (doc: Document) => {
-    setReviewDoc(doc);
-    setView("review");
-  };
-
   const consumeScan = async (idempotencyKey: string) => {
     try {
       const res = await fetch("/api/v1/scans/consume", {
@@ -376,6 +371,11 @@ export function ScribeWorkspace() {
 
   const isSignedIn = !!user;
   const displayName = user?.email?.split("@")[0] || "Guest";
+
+  const handleOpenDocFromCollection = (doc: Document) => {
+    setReviewDoc(doc);
+    setView("review");
+  };
 
   const { recognize, isLoading: ocrLoading, error: ocrWorkerError } = useOcr();
 
@@ -411,13 +411,12 @@ export function ScribeWorkspace() {
 
     setOcrError(null);
 
-    // Simulate upload progress for big files
     setUploadingFiles(new Set(newFiles.map(f => f.name)));
     let loaded = 0;
     const total = newFiles.reduce((sum, f) => sum + f.size, 0);
 
     for (let i = 0; i < newFiles.length; i++) {
-      await new Promise(resolve => setTimeout(resolve, 50)); // simulate upload chunk
+      await new Promise(resolve => setTimeout(resolve, 50));
       loaded += newFiles[i].size;
       setUploadProgress(Math.round((loaded / total) * 100));
     }
@@ -440,7 +439,6 @@ export function ScribeWorkspace() {
     const results: ScannedPageResult[] = [];
     const batchId = `batch-${Date.now()}`;
 
-    // Ensure we have a guest session before consuming scans
     try {
       const sessionRes = await fetch("/api/v1/guest/session", { method: "POST" });
       if (!sessionRes.ok) {
@@ -464,14 +462,12 @@ export function ScribeWorkspace() {
       setOcrProgress(Math.round((i / pendingFiles.length) * 100));
 
       try {
-        // Consume scan quota FIRST, before running OCR
         const consumeResult = await consumeScan(`scan:${Date.now()}-${i}`);
         if (!consumeResult || !consumeResult.consumed) {
           setOcrError("Unable to consume scan. Quota may be exhausted.");
           break;
         }
 
-        // Run OCR with a timeout so it doesn't hang forever
         const recognizeWithTimeout = async (file: File, timeoutMs: number = 30000) => {
           const timeout = new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error("OCR timed out")), timeoutMs)
@@ -523,7 +519,6 @@ export function ScribeWorkspace() {
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Scan failed";
         setOcrError(prev => (prev ? `${prev}; ${msg} (${file.name})` : `Scan failed: ${file.name}`));
-        // Continue with next file instead of stopping
       }
     }
 
@@ -531,20 +526,6 @@ export function ScribeWorkspace() {
     setCurrentOcrFile(null);
     setPendingFiles([]);
     setScanning(false);
-
-    // Create batch result with smart groups
-    const groups = groupScanResults(results);
-    const batchResult: BatchScanResult = {
-      id: batchId,
-      totalFiles: results.length,
-      successful: results.length,
-      failed: 0,
-      groups,
-      results,
-      createdAt: new Date().toISOString(),
-    };
-    setBatchDoc(batchResult);
-    setView("batch");
   };
 
   const runCleanup = async (text: string): Promise<string> => {
@@ -574,7 +555,6 @@ export function ScribeWorkspace() {
 
   return (
     <div className="workspace-frame">
-      {/* Sidebar */}
       <aside className="workspace-sidebar">
         <div className="brand-lockup">
           <BrandMark />
@@ -688,7 +668,6 @@ export function ScribeWorkspace() {
         </div>
       </aside>
 
-      {/* Main */}
       <div className="workspace-main">
         <header className="workspace-topbar">
           <div className="mobile-brand-lockup">
@@ -824,7 +803,6 @@ export function ScribeWorkspace() {
         </main>
       </div>
 
-      {/* Mobile navigation */}
       <nav className="mobile-navigation" aria-label="Mobile navigation">
         <Button
           variant="ghost"
@@ -964,7 +942,6 @@ function ScanScreen({
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  // Cmd+J shortcut: focus the file input
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "j" && scansLeft > 0) {
@@ -1763,47 +1740,98 @@ function ReviewScreen({
   setReviewDoc: React.Dispatch<React.SetStateAction<Document | null>>;
 }) {
   const [editTitle, setEditTitle] = useState(false);
+  const [editBody, setEditBody] = useState(false);
   const [titleInput, setTitleInput] = useState(doc.title);
+  const [bodyInput, setBodyInput] = useState(doc.cleanedText ?? doc.recognizedText ?? "");
+  const [showChanges, setShowChanges] = useState(false);
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
+  const [exportFormat, setExportFormat] = useState<"txt" | "pdf" | "docx">("txt");
 
   const displayText = textVersion === "Cleaned"
     ? (doc.cleanedText ?? doc.recognizedText ?? SAMPLE_TEXT)
     : (doc.recognizedText ?? SAMPLE_TEXT);
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(displayText);
+    navigator.clipboard.writeText(bodyInput || displayText);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleExport = () => {
-    const blob = new Blob([displayText], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${doc.title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const textToExport = bodyInput || displayText;
+    const safeTitle = doc.title.replace(/[^a-z0-9]/gi, "_").toLowerCase();
+
+    if (exportFormat === "txt") {
+      const blob = new Blob([textToExport], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeTitle}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } else if (exportFormat === "pdf") {
+      const pdfContent = generateSimplePDF(doc.title, textToExport);
+      const url = URL.createObjectURL(pdfContent);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeTitle}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } else if (exportFormat === "docx") {
+      const docxContent = generateDocx(doc.title, textToExport);
+      const url = URL.createObjectURL(docxContent);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeTitle}.docx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
     setExported(true);
     setTimeout(() => setExported(false), 2000);
   };
 
+  const generateSimplePDF = (title: string, content: string) => {
+    const lines = content.split("\n");
+    const pdfLines = lines.map(l => `(${escapePDF(l)}) Tj`).join("\n");
+
+    const pdf = `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n5 0 obj\n<< /Length ${pdfLines.length} >>\nstream\nBT /F1 12 Tf 50 700 Td\n${pdfLines}\nET\nendstream\nendobj\nxref\n0 6\n0000000000 65535 f\n0000000010 00000 n\n0000000054 00000 n\n0000000115 00000 n\n0000000196 00000 n\n0000000265 00000 n\ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${pdfLines.length + 200}\n%%EOF`;
+
+    return new Blob([pdf], { type: "application/pdf" });
+  };
+
+  const escapePDF = (text: string) => {
+    return text.replace(/[()\\]/g, "\\$&").replace(/\n/g, "\\n");
+  };
+
+  const generateDocx = (title: string, content: string) => {
+    const escapedTitle = title.replace(/[&<>"']/g, (c) => { const map: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }; return map[c] || c; });
+    const escapedContent = content.split("\n").map(l => `<w:p><w:r><w:t>${escapePDF(l)}</w:t></w:r></w:p>`).join("");
+
+    const docx = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:b/><w:t>${escapedTitle}</w:t></w:r></w:p>${escapedContent}</w:body></w:document>`;
+
+    return new Blob([docx], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+  };
+
   const handleTranslate = () => {
-    // Simple placeholder translation - in production this would call an API
-    alert("Translation feature coming soon. For now, here's your text preview:\n\n" + displayText.slice(0, 200));
+    alert("Translation feature coming soon. For now, here's your text preview:\n\n" + (bodyInput || displayText).slice(0, 200));
   };
 
   const handleSummarize = () => {
-    const lines = displayText.split(/\n+/).filter(l => l.trim());
+    const lines = (bodyInput || displayText).split(/\n+/).filter(l => l.trim());
     const summary = lines.slice(0, 3).join(" ") + (lines.length > 3 ? "..." : "");
     alert("Summary:\n\n" + summary);
   };
 
   const handleActionItems = () => {
-    const lines = displayText.split(/\n+/).filter(l => l.trim());
+    const lines = (bodyInput || displayText).split(/\n+/).filter(l => l.trim());
     const items = lines.filter(l => /\d/.test(l) || /total|amount|price|cost/i.test(l));
     alert("Action items:\n\n" + (items.length > 0 ? items.join("\n") : "No specific action items detected."));
   };
@@ -1821,6 +1849,12 @@ function ReviewScreen({
     setDocuments((prev) => prev.map(d => d.id === doc.id ? { ...d, title: titleInput } : d));
     setReviewDoc((prev) => prev ? { ...prev, title: titleInput } : null);
     setEditTitle(false);
+  };
+
+  const handleBodySave = () => {
+    setDocuments((prev) => prev.map(d => d.id === doc.id ? { ...d, recognizedText: bodyInput, cleanedText: bodyInput } : d));
+    setReviewDoc((prev) => prev ? { ...prev, recognizedText: bodyInput, cleanedText: bodyInput } : null);
+    setEditBody(false);
   };
 
   return (
@@ -1847,6 +1881,9 @@ function ReviewScreen({
               <Button variant="ghost" size="icon" onClick={handleTitleSave}>
                 <Check aria-hidden="true" />
               </Button>
+              <Button variant="ghost" size="icon" onClick={() => setEditTitle(false)}>
+                <X aria-hidden="true" />
+              </Button>
             </div>
           ) : (
             <h1 onClick={() => { setEditTitle(true); setTitleInput(doc.title); }} style={{ cursor: "pointer" }}>{doc.title}</h1>
@@ -1856,8 +1893,36 @@ function ReviewScreen({
           <Button variant="outline" onClick={handleCopy}>
             {copied ? "Copied!" : <><Share2 aria-hidden="true" />Share</>}
           </Button>
-          <Button onClick={handleExport}>
-            {exported ? "Exported!" : <><Download aria-hidden="true" />Export</>}
+          <div style={{ position: "relative", display: "inline-block" }}>
+            <Button onClick={() => {}}>
+              {exported ? "Exported!" : <><Download aria-hidden="true" />Export</>}
+            </Button>
+            <div style={{
+              position: "absolute",
+              top: "100%",
+              left: 0,
+              minWidth: "120px",
+              marginTop: 4,
+              padding: 8,
+              background: "var(--card)",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              boxShadow: "var(--shadow-soft)",
+              zIndex: 50,
+            }}>
+              <label style={{ display: "block", padding: "6px 12px", cursor: "pointer", fontSize: 11, color: "var(--muted-foreground)" }}>
+                <input type="radio" name="export-format" value="txt" checked={exportFormat === "txt"} onChange={(e) => setExportFormat("txt")} style={{ marginRight: 6 }} />TXT
+              </label>
+              <label style={{ display: "block", padding: "6px 12px", cursor: "pointer", fontSize: 11, color: "var(--muted-foreground)" }}>
+                <input type="radio" name="export-format" value="pdf" checked={exportFormat === "pdf"} onChange={(e) => setExportFormat("pdf")} style={{ marginRight: 6 }} />PDF
+              </label>
+              <label style={{ display: "block", padding: "6px 12px", cursor: "pointer", fontSize: 11, color: "var(--muted-foreground)" }}>
+                <input type="radio" name="export-format" value="docx" checked={exportFormat === "docx"} onChange={(e) => setExportFormat("docx")} style={{ marginRight: 6 }} />DOCX
+              </label>
+            </div>
+          </div>
+          <Button onClick={handleExport} style={{ marginLeft: 4 }}>
+            GO
           </Button>
         </div>
       </div>
@@ -1872,7 +1937,7 @@ function ReviewScreen({
           </span>
         </div>
         <div className="review-toolbar-actions">
-          <Button variant="ghost" size="icon" title="Copy text">
+          <Button variant="ghost" size="icon" title="Copy text" onClick={handleCopy}>
             <Copy aria-hidden="true" />
           </Button>
           <Button variant="ghost" size="icon" title="More document actions">
@@ -1939,75 +2004,120 @@ function ReviewScreen({
               </Button>
             </div>
           </div>
-          <div className="document-title-edit">
-            <div>
-              <span className="document-title-label">DOCUMENT TITLE</span>
-              <strong>{doc.title}</strong>
+
+          {editBody ? (
+            <div className="document-title-edit">
+              <div>
+                <span className="document-title-label">EDIT TEXT</span>
+              </div>
+              <textarea
+                className="body-edit-textarea"
+                value={bodyInput}
+                onChange={(e) => setBodyInput(e.target.value)}
+                rows={12}
+              />
+              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
+                <Button variant="ghost" size="icon" onClick={() => { setBodyInput(doc.cleanedText ?? doc.recognizedText ?? ""); setEditBody(false); }}>
+                  <X aria-hidden="true" />
+                </Button>
+                <Button onClick={handleBodySave}>
+                  <Check aria-hidden="true" /> Save
+                </Button>
+              </div>
             </div>
-            <Button variant="ghost" size="icon" title="Edit title">
-              <Pencil aria-hidden="true" />
-            </Button>
-          </div>
-          <div className="recognized-copy">
-            <p className="recognized-store">
-              {doc.kind === "receipt" ? "WESTSIDE MARKET & GOODS" : doc.title}
-            </p>
-            {doc.kind === "receipt" && (
-              <>
-                <p>1428 Juniper Ave · Oakland, CA</p>
-                <p className="recognized-date">
-                  August 22, 2026 <span>10:42 AM</span>
+          ) : (
+            <>
+              <div className="document-title-edit">
+                <div>
+                  <span className="document-title-label">DOCUMENT TITLE</span>
+                  <strong>{doc.title}</strong>
+                </div>
+                <Button variant="ghost" size="icon" onClick={() => setEditTitle(true)} title="Edit title">
+                  <Pencil aria-hidden="true" />
+                </Button>
+              </div>
+              <div className="recognized-copy">
+                <p className="recognized-store">
+                  {doc.kind === "receipt" ? "WESTSIDE MARKET & GOODS" : doc.title}
                 </p>
-                <div className="recognized-rule" />
-                <p className="recognized-item">
-                  <span>Organic sourdough</span>
-                  <span>$8.50</span>
-                </p>
-                <p className="recognized-item">
-                  <span>Seasonal greens</span>
-                  <span>$6.00</span>
-                </p>
-                <p className="recognized-item">
-                  <span>Whole milk · 1 gal</span>
-                  <span>$5.25</span>
-                </p>
-                <p className="recognized-item">
-                  <span>Stone fruit, loose</span>
-                  <span>$4.80</span>
-                </p>
-                <div className="recognized-rule" />
-                <p className="recognized-total">
-                  <span>TOTAL</span>
-                  <strong>$24.55</strong>
-                </p>
-              </>
-            )}
-            {!doc.isSample && doc.recognizedText && (
-              <>
-                <div className="recognized-rule" />
-                <p>{displayText}</p>
-              </>
-            )}
-            <span className="version-caption">
-              {textVersion === "Cleaned"
-                ? "Spacing corrected · Original text preserved"
-                : "Original on-device recognition"}
-            </span>
-          </div>
-          <div className="review-source-badge">
-            <CheckCircle2 aria-hidden="true" />
-            <span>
-              <strong>
-                {textVersion === "Cleaned" ? "Ready to use" : "Original text"}
-              </strong>
-              <small>
-                {textVersion === "Cleaned"
-                  ? "Changes checked against the scan."
-                  : "Your first-pass recognition, unchanged."}
-              </small>
-            </span>
-            <Button variant="ghost" size="sm">Show changes</Button>
-          </div>
+                {doc.kind === "receipt" && (
+                  <>
+                    <p>1428 Juniper Ave · Oakland, CA</p>
+                    <p className="recognized-date">
+                      August 22, 2026 <span>10:42 AM</span>
+                    </p>
+                    <div className="recognized-rule" />
+                    <p className="recognized-item">
+                      <span>Organic sourdough</span>
+                      <span>$8.50</span>
+                    </p>
+                    <p className="recognized-item">
+                      <span>Seasonal greens</span>
+                      <span>$6.00</span>
+                    </p>
+                    <p className="recognized-item">
+                      <span>Whole milk · 1 gal</span>
+                      <span>$5.25</span>
+                    </p>
+                    <p className="recognized-item">
+                      <span>Stone fruit, loose</span>
+                      <span>$4.80</span>
+                    </p>
+                    <div className="recognized-rule" />
+                    <p className="recognized-total">
+                      <span>TOTAL</span>
+                      <strong>$24.55</strong>
+                    </p>
+                  </>
+                )}
+                {!doc.isSample && doc.recognizedText && (
+                  <>
+                    <div className="recognized-rule" />
+                    <p className="recognized-body">
+                      {textVersion === "Cleaned" ? (
+                        (bodyInput || doc.cleanedText) ?? SAMPLE_TEXT
+                      ) : (
+                        (bodyInput || doc.recognizedText) ?? SAMPLE_TEXT
+                      )}
+                    </p>
+                  </>
+                )}
+                <span className="version-caption">
+                  {textVersion === "Cleaned"
+                    ? "Spacing corrected · Original text preserved"
+                    : "Original on-device recognition"}
+                </span>
+              </div>
+
+              <div className="review-source-badge">
+                <CheckCircle2 aria-hidden="true" />
+                <span>
+                  <strong>
+                    {textVersion === "Cleaned" ? "Ready to use" : "Original text"}
+                  </strong>
+                  <small>
+                    {textVersion === "Cleaned"
+                      ? "Changes checked against the scan."
+                      : "Your first-pass recognition, unchanged."}
+                  </small>
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => setShowChanges(!showChanges)}>
+                  {showChanges ? "Hide changes" : "Show changes"}
+                </Button>
+              </div>
+
+              {showChanges && doc.cleanedText && doc.recognizedText && (
+                <div className="diff-view">
+                  <div className="diff-header">
+                    <span>Original → Cleaned</span>
+                  </div>
+                  <div className="diff-content">
+                    <DiffView original={doc.recognizedText} cleaned={doc.cleanedText} />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </section>
       </div>
 
@@ -2017,6 +2127,11 @@ function ReviewScreen({
         <Button variant="outline" onClick={handleSummarize}><Sparkles aria-hidden="true" />Summarize</Button>
         <Button variant="outline" onClick={handleActionItems}><ListChecks aria-hidden="true" />Action items</Button>
         <Button variant="outline" onClick={handleAddTags}><Tag aria-hidden="true" />Add tags</Button>
+        {editBody ? (
+          <Button variant="outline" onClick={() => setEditBody(false)}>Cancel edit</Button>
+        ) : (
+          <Button variant="outline" onClick={() => setEditBody(true)}><Pencil aria-hidden="true" />Edit text</Button>
+        )}
       </div>
       <div className="review-page-strip">
         <span className="page-strip-label">
@@ -2029,6 +2144,30 @@ function ReviewScreen({
           <Plus aria-hidden="true" />
         </Button>
       </div>
+    </div>
+  );
+}
+
+/* ---------- Diff view component ---------- */
+function DiffView({ original, cleaned }: { original: string; cleaned: string }) {
+  const origLines = original.split("\n");
+  const cleanLines = cleaned.split("\n");
+  const maxLen = Math.max(origLines.length, cleanLines.length);
+
+  return (
+    <div className="diff-table">
+      {Array.from({ length: maxLen }).map((_, i) => {
+        const oLine = origLines[i] || "";
+        const cLine = cleanLines[i] || "";
+        const same = oLine === cLine;
+        return (
+          <div key={i} className={`diff-row ${same ? "diff-same" : "diff-different"}`}>
+            <span className="diff-line-num">{i + 1}</span>
+            <span className={`diff-line ${same ? "" : "diff-orig-minus"}`}>{same ? oLine : `- ${oLine}`}</span>
+            <span className={`diff-line ${same ? "" : "diff-clean-plus"}`}>{same ? "" : `+ ${cLine}`}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
