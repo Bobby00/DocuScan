@@ -4,10 +4,10 @@
 // directly to Postgres (no Supabase). Table/column names match the spec's
 // snake_case schema (section 4) so migrations can be shared.
 //
-// Connection is a single pooled client — sufficient for the web/PWA
-// milestone. For production you'd add a migration runner and pool tuning.
+// pg is lazy-loaded to avoid bundling Node.js-only code in the browser.
+// The Pool instance is passed in from the caller (index.ts), which only
+// imports pg when DATABASE_PROVIDER=postgres.
 
-import { Pool, type PoolClient } from "pg";
 import { BaseDatabaseAdapter } from "./adapter";
 import type {
   Document,
@@ -23,19 +23,19 @@ const databaseUrl =
   "";
 
 export class PostgresDatabaseAdapter extends BaseDatabaseAdapter {
-  private pool: Pool;
+  private pool: any = null;
 
-  constructor() {
+  constructor(pool?: any) {
     super();
-    if (!databaseUrl) {
-      throw new Error(
-        "Postgres provider selected but DATABASE_URL is not set."
-      );
+    if (pool) {
+      this.pool = pool;
     }
-    this.pool = new Pool({ connectionString: databaseUrl });
   }
 
-  private async client<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  private async client<T>(fn: (c: any) => Promise<T>): Promise<T> {
+    if (!this.pool) {
+      throw new Error("PostgreSQL pool not initialized");
+    }
     const c = await this.pool.connect();
     try {
       return await fn(c);
@@ -111,9 +111,7 @@ export class PostgresDatabaseAdapter extends BaseDatabaseAdapter {
     guestId: string | null,
     idempotencyKey: string
   ): Promise<ScanConsumeResult> {
-    const id = guestId ?? ownerId;
     return this.client(async (c) => {
-      // Idempotency: same key is a no-op
       const existing = await c.query(
         "SELECT 1 FROM quota_ledger WHERE idempotency_key = $1 LIMIT 1",
         [idempotencyKey]
@@ -122,8 +120,7 @@ export class PostgresDatabaseAdapter extends BaseDatabaseAdapter {
         const bal = await this.getQuotaBalance(ownerId, guestId);
         return { consumed: true, balance_after: bal.balance, reason: "idempotent" };
       }
-      // Check balance atomically using advisory lock per owner
-      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [id]);
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [guestId ?? ownerId]);
       const balBefore = await this.getQuotaBalance(ownerId, guestId);
       if (balBefore.balance <= 0) {
         return { consumed: false, balance_after: 0, reason: "insufficient" };
@@ -169,7 +166,7 @@ export class PostgresDatabaseAdapter extends BaseDatabaseAdapter {
          ORDER BY created_at DESC`,
         [ownerId ?? "", guestId ?? ""]
       );
-      return rows.map((r) => this.mapDocument(r));
+      return rows.map((r: any) => this.mapDocument(r));
     });
   }
 
@@ -237,7 +234,7 @@ export class PostgresDatabaseAdapter extends BaseDatabaseAdapter {
         "SELECT * FROM pages WHERE document_id = $1 ORDER BY idx ASC",
         [documentId]
       );
-      return rows.map((r) => this.mapPage(r));
+      return rows.map((r: any) => this.mapPage(r));
     });
   }
 

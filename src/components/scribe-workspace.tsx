@@ -47,6 +47,7 @@ import { Switch } from "@/components/ui/switch";
 import { createClient } from "@/lib/supabase/browser";
 import { useOcr } from "@/hooks/use-ocr";
 import { PRODUCT_NAME } from "@/lib/product";
+import { getDb } from "@/lib/db";
 import {
   getCounterAmberAt,
   getCounterRedAt,
@@ -304,6 +305,22 @@ export function ScribeWorkspace() {
   }, []);
 
   useEffect(() => {
+    let db: any;
+    const initDb = async () => {
+      try {
+        db = await getDb();
+        const docs = await db.listDocuments(null, null);
+        setDocuments(docs);
+      } catch (err) {
+        console.error("Failed to load documents from DB:", err);
+        // Fall back to initialDocuments if DB fails
+        setDocuments(initialDocuments);
+      }
+    };
+    initDb();
+  }, []);
+
+  useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
         setUser({ email: session.user.email ?? "", id: session.user.id });
@@ -438,6 +455,8 @@ export function ScribeWorkspace() {
     setScanning(true);
     setOcrError(null);
 
+    const db = await getDb();
+
     const results: ScannedPageResult[] = [];
     const batchId = `batch-${Date.now()}`;
 
@@ -547,6 +566,45 @@ export function ScribeWorkspace() {
         };
         setDocuments((prev) => [doc, ...prev]);
         setCleanedTextMap((prev) => new Map(prev).set(docId, cleaned));
+
+        // Save document to Supabase
+        try {
+          const savedDoc = await db.createDocument({
+            owner_id: null,
+            guest_id: null,
+            title: doc.title,
+            title_source: "auto",
+            page_count: doc.pages,
+            content_type: doc.kind,
+            tags: [],
+            is_favorite: false,
+            deleted_at: null,
+            purge_after: null,
+          });
+
+          await db.createPage({
+            document_id: savedDoc.id,
+            idx: 0,
+            ocr_engine: "tesseract.js",
+            ocr_text_original: doc.recognizedText ?? "",
+            ocr_text_cleaned: doc.cleanedText ?? null,
+            words: [], // words not captured yet
+            page_confidence: doc.confidence || 0,
+            language: "eng",
+            content_type: doc.kind,
+            was_forced: doc.was_forced || false,
+            locked: false,
+            image_path: doc.imageUrl ?? null,
+            image_expires_at: null,
+            ledger_id: null,
+          });
+
+          // Update local doc ID to match DB-generated ID
+          doc.id = savedDoc.id;
+        } catch (dbErr) {
+          console.error("Failed to save document to DB:", dbErr);
+          // Continue anyway - document is saved locally
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Scan failed";
         setOcrError(prev => (prev ? `${prev}; ${msg} (${file.name})` : `Scan failed: ${file.name}`));
