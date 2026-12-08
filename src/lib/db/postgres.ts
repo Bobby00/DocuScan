@@ -202,7 +202,7 @@ export class PostgresDatabaseAdapter extends BaseDatabaseAdapter {
 
   async updateDocument(
     id: string,
-    patch: Partial<Pick<Document, "title" | "tags" | "is_favorite" | "content_type">>
+    patch: Partial<Pick<Document, "title" | "tags" | "is_favorite" | "content_type" | "owner_id" | "guest_id">>
   ): Promise<Document> {
     return this.client(async (c) => {
       const { rows } = await c.query(
@@ -211,10 +211,12 @@ export class PostgresDatabaseAdapter extends BaseDatabaseAdapter {
              tags = COALESCE($3, tags),
              is_favorite = COALESCE($4, is_favorite),
              content_type = COALESCE($5, content_type),
+             owner_id = COALESCE($6, owner_id),
+             guest_id = COALESCE($7, guest_id),
              updated_at = NOW()
          WHERE id = $1
          RETURNING *`,
-        [id, patch.title ?? null, patch.tags ?? null, patch.is_favorite ?? null, patch.content_type ?? null]
+        [id, patch.title ?? null, patch.tags ?? null, patch.is_favorite ?? null, patch.content_type ?? null, patch.owner_id ?? null, patch.guest_id ?? null]
       );
       if (!rows[0]) throw new Error(`Document ${id} not found`);
       return this.mapDocument(rows[0]);

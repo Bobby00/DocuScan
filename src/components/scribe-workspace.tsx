@@ -356,12 +356,44 @@ export function ScribeWorkspace() {
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError("");
-    const { error } = await supabase.auth.signUp({
+    const { error, data } = await supabase.auth.signUp({
       email: authEmail,
       password: authPassword,
     });
-    if (error) setAuthError(error.message);
-    else setAuthError("Check your email to confirm your account.");
+    if (error) {
+      setAuthError(error.message);
+      return;
+    }
+    setAuthError("Check your email to confirm your account.");
+
+    // Migrate guest scans to account
+    try {
+      await fetch("/api/v1/auth/link-guest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guestId: user?.id }),
+      });
+      await fetchQuota();
+      const dbDocs: import("@/lib/db/types").Document[] = await (
+        await getDb()
+      ).listDocuments(user?.id ?? "", null);
+      const mappedDocs: Document[] = dbDocs.map((d) => ({
+        id: d.id,
+        title: d.title,
+        detail: d.title_source || "",
+        snippet: d.cleanedText?.slice(0, 120) || "",
+        kind: (d.content_type as ContentType) ?? "document",
+        tag: d.title_source ?? "Scan",
+        pages: d.page_count,
+        recognizedText: d.cleanedText ?? d.title ?? "",
+        confidence: 0,
+        createdAt: d.created_at,
+        imageUrl: undefined,
+      }));
+      setDocuments(mappedDocs);
+    } catch (err) {
+      console.error("Guest migration failed:", err);
+    }
   };
 
   const handleSignOut = async () => {

@@ -47,7 +47,7 @@ export abstract class BaseDatabaseAdapter implements DatabaseAdapter {
     patch: Partial<
       Pick<
         import("./types").Document,
-        "title" | "tags" | "is_favorite" | "content_type"
+        "title" | "tags" | "is_favorite" | "content_type" | "owner_id" | "guest_id"
       >
     >
   ): Promise<import("./types").Document>;

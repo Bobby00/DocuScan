@@ -240,7 +240,7 @@ export interface DatabaseAdapter {
   createDocument(doc: Omit<Document, "id" | "created_at" | "updated_at">): Promise<Document>;
   updateDocument(
     id: string,
-    patch: Partial<Pick<Document, "title" | "tags" | "is_favorite" | "content_type">>
+    patch: Partial<Pick<Document, "title" | "tags" | "is_favorite" | "content_type" | "owner_id" | "guest_id">>
   ): Promise<Document>;
   deleteDocument(id: string): Promise<void>;
 
